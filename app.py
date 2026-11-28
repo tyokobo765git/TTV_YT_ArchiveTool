@@ -151,8 +151,7 @@ with st.expander("Googleスプレッドシート保存設定（任意）", expan
 st.write("")
 
 # 4. 下部の「取得」ボタン（中央配置）
-_, #（左右に1の余白、中央に2の幅でボタンを配置する）
-_, col_btn, _ = st.columns([1, 2, 1])
+_, col_btn, _ = st.columns(3)
 with col_btn:
     submit_btn = st.button("取得を実行する", key="btn_submit", type="primary", use_container_width=True)
 
