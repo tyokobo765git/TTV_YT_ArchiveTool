@@ -73,8 +73,7 @@ st.divider()
 
 # 2. プラットフォームごとの動的入力エリア
 if platform == "Twitch":
-    #（左を2、右を1の幅で2分割する）
-    col_type, col_limit = st.columns([2, 1])
+    col_type, col_limit = st.columns(2)
     with col_type:
         target_type = st.radio(
             "取得対象",
@@ -113,8 +112,7 @@ if platform == "Twitch":
             )
 
 elif platform == "YouTube":
-    #（左を2、右を1の幅で2分割する）
-    col_type, col_limit = st.columns([2, 1])
+    col_type, col_limit = st.columns(2)
     with col_type:
         target_type = st.radio(
             "取得対象",
