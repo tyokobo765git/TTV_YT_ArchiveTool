@@ -11,15 +11,13 @@ if "platform" not in st.session_state:
 # 家電スイッチ風の見た目を強調するためのカスタムCSS
 st.markdown("""
 <style>
-/* ボタンの高さを少し大きくして押しやすくする */
 div.stButton > button {
-    height: 3.2em;
+    height: 3.0em;
     font-weight: bold;
-    font-size: 1.05rem;
+    font-size: 1.0rem;
     border-radius: 8px;
     transition: all 0.2s ease;
 }
-/* 未選択（secondary）ボタンを薄く・控えめにする */
 div.stButton > button[kind="secondary"] {
     opacity: 0.45;
     background-color: #f0f2f6;
@@ -32,7 +30,6 @@ div.stButton > button[kind="secondary"]:hover {
 </style>
 """, unsafe_allow_html=True)
 
-# 選択中のプラットフォームに合わせてプライマリボタンの色（Twitch紫 / YouTube赤）を動的に変更
 active_color = "#9146FF" if st.session_state.platform == "Twitch" else "#FF0000"
 st.markdown(f"""
 <style>
@@ -50,7 +47,7 @@ div.stButton > button[kind="primary"]:hover {{
 </style>
 """, unsafe_allow_html=True)
 
-st.title("配信データ取得＆スプレッドシート連携ツール")
+st.title("配信データ取得ツール")
 
 # 1. 上部の家電スイッチ風プラットフォーム切り替え
 col_tw, col_yt = st.columns(2)
@@ -71,70 +68,63 @@ platform = st.session_state.platform
 
 st.divider()
 
-# 2. プラットフォームごとの動的入力エリア
+# 2. プラットフォームごとのシンプル入力エリア
 if platform == "Twitch":
     col_type, col_limit = st.columns(2)
     with col_type:
-        target_type = st.radio(
-            "取得対象",
-            ["アーカイブ", "クリップ"],
-            horizontal=True
-        )
+        target_type = st.radio("取得対象", ["アーカイブ", "クリップ"], horizontal=True)
     with col_limit:
         max_results = st.number_input("最大取得件数", min_value=1, max_value=100, value=20)
 
     channel_url = st.text_input(
-        "取得先チャンネルURL（必須）",
+        "取得先チャンネルURL",
         placeholder="https://twitch.tv"
     )
 
-    with st.expander("Twitch API・認証設定", expanded=True):
-        # ラベルと「ココから確認」リンクを横に並べる（Markdown記法をラベル内で使用）
+    # サブスク限定などが必要な場合のみ使うOAuthログインボタン（仮UI）
+    sub_only = st.checkbox("サブスク限定アーカイブも取得する")
+    if sub_only:
+        st.info("サブスク限定動画の取得には、Twitchアカウントでのログイン認証が必要です。")
+        if st.button("Twitchアカウントでログインして認証", key="btn_twitch_oauth"):
+            st.warning("※OAuthログイン連携は裏側処理の実装ステップで繋ぎ込みます。")
+
+    # 独自APIキーは初期状態で閉じておく（expanded=False）
+    with st.expander("詳細設定（独自のTwitch APIキーを使う場合）", expanded=False):
         c1, c2 = st.columns(2)
         with c1:
             client_id = st.text_input(
                 "Twitch Client ID（[ココから確認](https://twitch.tv)）",
                 type="password",
-                help="Twitch Developersにログイン後、登録アプリの「管理」から確認できます"
+                help="ログイン後、上部の「アプリケーション」→ 対象アプリの「管理」から確認できます"
             )
         with c2:
             client_secret = st.text_input(
                 "Twitch Client Secret（[ココから確認](https://twitch.tv)）",
                 type="password",
-                help="Client IDと同じ画面の「新しいシークレット」から確認・発行できます"
-            )
-        
-        sub_only = st.checkbox("サブスク限定アーカイブを含める（ユーザー認証が必要）")
-        if sub_only:
-            user_token = st.text_input(
-                "ユーザーアクセストークン（[トークン生成ツール例](https://twitchtokengenerator.com)）",
-                type="password"
+                help="管理画面の「新しいシークレット」から確認・再発行できます"
             )
 
 elif platform == "YouTube":
     col_type, col_limit = st.columns(2)
     with col_type:
-        target_type = st.radio(
-            "取得対象",
-            ["動画", "ショート"],
-            horizontal=True
-        )
+        target_type = st.radio("取得対象", ["動画", "ショート"], horizontal=True)
     with col_limit:
         max_results = st.number_input("最大取得件数", min_value=1, max_value=100, value=20)
 
     channel_url = st.text_input(
-        "取得先チャンネルURL（必須）",
+        "取得先チャンネルURL",
         placeholder="https://youtube.com"
     )
 
-    with st.expander("YouTube API設定", expanded=True):
+    # 独自APIキーは初期状態で閉じておく（expanded=False）
+    with st.expander("詳細設定（独自のYouTube APIキーを使う場合）", expanded=False):
         youtube_api_key = st.text_input(
             "YouTube Data API Key（[ココから確認](https://google.com)）",
             type="password",
-            help="Google Cloud Consoleにログイン後、「認証情報」ページのAPIキーから確認できます"
+            help="ログイン後、左メニューの「認証情報」→「APIキー」から確認できます"
         )
 
-# 3. 共通の出力先設定（Googleスプレッドシート）
+# 3. 共通の出力先設定（こちらも初期状態は閉じてスッキリさせる）
 with st.expander("Googleスプレッドシート保存設定（任意）", expanded=False):
     save_to_sheet = st.checkbox("取得と同時にスプレッドシートへ書き込む", value=False)
     if save_to_sheet:
