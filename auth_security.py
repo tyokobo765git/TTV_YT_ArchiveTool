@@ -322,6 +322,33 @@ def begin_authorization(
     _PENDING.put(nonce, pending)
     return f"{cfg.authorize_url}?{urllib.parse.urlencode(params, quote_via=urllib.parse.quote)}"
 
+#各apiの更新に合せてcached_auth_urlを読み込むため
+def get_browser_binding(*, secure: bool = False) -> str:
+    """ブラウザ単位の紐づけ値（ログインCSRF対策）を生成・保持する"""
+    key = "_oauth_browser_binding"
+    val = st.session_state.get(key)
+    if isinstance(val, str) and val:
+        return val
+    val = secrets.token_urlsafe(32)
+    st.session_state[key] = val
+    return val
+
+def cached_auth_url(
+    provider: str,
+    creds: OAuthCredentials,
+    *,
+    scopes: Optional[tuple] = None,
+    binding: str = "",
+) -> str:
+    """再実行（rerun）のたびに新しいstateが発行されるのを防ぐため、認可URLをセッションに保持する"""
+    cache_key = f"_cached_oauth_url_{provider}"
+    cached = st.session_state.get(cache_key)
+    if isinstance(cached, str) and cached:
+        return cached
+    url = begin_authorization(provider, creds, scopes=scopes, binding=binding)
+    st.session_state[cache_key] = url
+    return url
+
 
 def _safe_error_code(body: object) -> str:
     """プロバイダのエラー本文から、ホワイトリスト形式の error コードだけを取り出す。"""
@@ -641,11 +668,11 @@ def validate_channel_url(url: str, platform: str) -> bool:
     """後方互換の bool 版。新規コードでは parse_channel_url を推奨。"""
     return parse_channel_url(url, platform) is not None
 
-
 __all__ = [
     "AuthError", "OAuthStateError", "OAuthProviderError", "TemporaryAuthError", "ReauthenticationRequired",
     "SecretStr", "OAuthCredentials", "TokenSet", "ChannelRef", "TWITCH", "GOOGLE",
-    "get_secret", "install_log_redaction", "begin_authorization", "complete_authorization",
-    "refresh_tokens", "validate_twitch_token", "handle_oauth_callback", "get_valid_access_token",
-    "logout", "store_tokens", "load_tokens", "clear_tokens", "parse_channel_url", "validate_channel_url",
+    "get_secret", "install_log_redaction", "begin_authorization", "cached_auth_url", "get_browser_binding",
+    "complete_authorization", "refresh_tokens", "validate_twitch_token", "handle_oauth_callback",
+    "get_valid_access_token", "logout", "store_tokens", "load_tokens", "clear_tokens",
+    "parse_channel_url", "validate_channel_url",
 ]

@@ -76,10 +76,10 @@ if oauth_creds:
 try:
     new_tokens = handle_oauth_callback(oauth_creds, binding=binding)
     if new_tokens is not None:
-        st.toast(f"✅ {new_tokens.provider.capitalize()} のOAuth認証が完了しました！")
+        st.toast(f"{new_tokens.provider.capitalize()} のOAuth認証が完了しました。")
 except AuthError as e:
-    st.error(f"🔐 認証エラー: {e}")
-except RuntimeError as e:  # 署名鍵未設定など、サーバー設定の問題
+    st.error(f"認証エラー: {e}")
+except RuntimeError as e:
     logger.error("OAuth設定エラー: %s", type(e).__name__)
     st.error("サーバーの認証設定に問題があります。管理者にご連絡ください。")
 
@@ -109,7 +109,7 @@ div.stButton > button[kind="secondary"]:hover {
 </style>
 """, unsafe_allow_html=True)
 
-active_color = "#9146FF" if st.session_state.platform == "Twitch" else "#FF0000"  # 固定値のみ（ユーザー入力は入れない）
+active_color = "#9146FF" if st.session_state.platform == "Twitch" else "#FF0000"
 st.markdown(f"""
 <style>
 div.stButton > button[kind="primary"] {{
@@ -144,15 +144,10 @@ def render_login(provider: str, label: str, missing_msg: str) -> None:
         st.error("サーバーの認証設定に問題があります。管理者にご連絡ください。")
         return
     st.link_button(label, url)
-    st.caption("※ 認証画面が別タブで開く場合があります。その場合、認証後は開いたタブでご利用ください。")
 
 
 def client_key() -> str:
-    """レート制限用のクライアント識別子。
-
-    X-Forwarded-For の末尾（信頼できるプロキシが付与した値）を使う。プロキシ構成によっては
-    全員が同じ値になるが、その場合でもサーバー全体の枠（GLOBAL_FETCH_LIMITER）が効く。
-    """
+    """レート制限用のクライアント識別子。"""
     try:
         xff = st.context.headers.get("X-Forwarded-For", "")
     except Exception:
@@ -175,6 +170,39 @@ with col_yt:
         st.rerun()
 
 platform = st.session_state.platform
+
+# 選択中プラットフォームのすぐ下にログインボタン（または認証済み表示）を配置
+if platform == "Twitch":
+    if load_tokens("twitch") is not None:
+        c_status, c_out = st.columns(2)
+        with c_status:
+            st.success("Twitch ログイン済み")
+        with c_out:
+            if st.button("ログアウト", key="btn_tw_logout", use_container_width=True) and "twitch" in oauth_creds:
+                logout("twitch", oauth_creds["twitch"])
+                st.rerun()
+    else:
+        render_login(
+            "twitch",
+            "Twitchアカウントでログイン",
+            "OAuth認証を利用するには、サーバー側のSecretsにTwitchキーを設定してください。",
+        )
+else:
+    if load_tokens("google") is not None:
+        c_status, c_out = st.columns(2)
+        with c_status:
+            st.success("Google ログイン済み")
+        with c_out:
+            if st.button("ログアウト", key="btn_gg_logout", use_container_width=True) and "google" in oauth_creds:
+                logout("google", oauth_creds["google"])
+                st.rerun()
+    else:
+        render_login(
+            "google",
+            "Googleアカウントでログイン",
+            "Google OAuthを利用するには、サーバー側のSecretsにGoogleキーを設定してください。",
+        )
+
 st.divider()
 
 # 6. プラットフォームごとの入力エリア
@@ -194,31 +222,17 @@ if platform == "Twitch":
             f"最大取得件数（{rec_text}）", min_value=1, max_value=HARD_MAX_RESULTS, value=100, disabled=fetch_all,
         )
 
-    channel_url = st.text_input("取得先チャンネルURL", placeholder="https://www.twitch.tv/ユーザー名")
-
-    # Twitch OAuthログイン連携
-    # 注意: 取得できる範囲はスコープとTwitch側の仕様に依存する。user:read:subscriptions は
-    # 「ユーザーが購読しているか」の確認用で、サブスク限定アーカイブの閲覧権限ではない可能性がある（要確認）。
-    sub_only = st.checkbox("Twitchアカウントでログインして取得する（OAuth）")
-    if sub_only:
-        if load_tokens("twitch") is not None:
-            st.success("✅ Twitchアカウント認証済み")
-            if st.button("Twitchの認証を解除（ログアウト）", key="btn_tw_logout") and "twitch" in oauth_creds:
-                logout("twitch", oauth_creds["twitch"])
-                st.rerun()
-        else:
-            render_login("twitch", "🔑 Twitchアカウントでログインして認証",
-                         "OAuth認証を利用するには、サーバー側のSecretsにTwitchキーを設定してください。")
+    channel_url = st.text_input("取得先チャンネルURL", placeholder="https://twitch.tv")
 
     with st.expander("詳細設定（独自のTwitch APIキーを使う場合）", expanded=False):
         st.caption("両方入力した場合のみ有効です。この場合、OAuthログインは使用せず、入力したキー単独で取得します。")
         c1, c2 = st.columns(2)
         with c1:
             client_id_input = st.text_input(
-                "Twitch Client ID（[ココから確認](https://dev.twitch.tv/console)）", type="password")
+                "Twitch Client ID（[ココから確認](https://twitch.tv)）", type="password")
         with c2:
             client_secret_input = st.text_input(
-                "Twitch Client Secret（[ココから確認](https://dev.twitch.tv/console)）", type="password")
+                "Twitch Client Secret（[ココから確認](https://twitch.tv)）", type="password")
 
 else:  # YouTube
     col_type, col_limit = st.columns(2)
@@ -231,11 +245,11 @@ else:  # YouTube
             f"最大取得件数（{rec_text}）", min_value=1, max_value=HARD_MAX_RESULTS, value=50, disabled=fetch_all,
         )
 
-    channel_url = st.text_input("取得先チャンネルURL", placeholder="https://www.youtube.com/@ハンドル")
+    channel_url = st.text_input("取得先チャンネルURL", placeholder="https://youtube.com")
 
     with st.expander("詳細設定（独自のYouTube APIキーを使う場合）", expanded=False):
         youtube_api_key_input = st.text_input(
-            "YouTube Data API Key（[ココから確認](https://console.cloud.google.com/apis/credentials)）",
+            "YouTube Data API Key（[ココから確認](https://google.com)）",
             type="password",
         )
 
@@ -245,15 +259,9 @@ with st.expander("Googleスプレッドシート保存設定（任意）", expan
     sheet_url = ""
     sheet_name = "シート1"
     if save_to_sheet:
-        if load_tokens("google") is not None:
-            st.success("✅ Googleアカウント認証済み（スプレッドシート書き込み可能）")
-            if st.button("Googleの認証を解除（ログアウト）", key="btn_gg_logout") and "google" in oauth_creds:
-                logout("google", oauth_creds["google"])
-                st.rerun()
-        else:
-            render_login("google", "🔑 Googleアカウントでログインして認証",
-                         "Google OAuthを利用するには、サーバー側のSecretsにGoogleキーを設定してください。")
-        sheet_url = st.text_input("保存先スプレッドシートURL", placeholder="https://docs.google.com/spreadsheets/d/…")
+        if load_tokens("google") is None:
+            st.caption("書き込むには、上の「YouTube」切り替えからGoogleアカウントでログインしてください。")
+        sheet_url = st.text_input("保存先スプレッドシートURL", placeholder="https://google.com...")
         sheet_name = st.text_input("書き込み先のシート名", value="シート1")
 
 st.write("")
@@ -278,37 +286,39 @@ def demo_records(channel_ref) -> list:
 def write_to_sheet(records: list) -> tuple[str, str]:
     """(レベル, メッセージ)。書き込みの失敗は取得結果の表示を妨げない。"""
     if not sheet_url:
-        return "warning", "⚠️ 保存先スプレッドシートURLが未入力のため、書き込みをスキップしました。"
+        return "warning", "保存先スプレッドシートURLが未入力のため、書き込みをスキップしました。"
     if load_tokens("google") is None or "google" not in oauth_creds:
-        return "warning", "⚠️ Googleアカウントでログインしていないため、書き込みをスキップしました。"
+        return "warning", "Googleアカウントでログインしていないため、書き込みをスキップしました。"
     try:
         token = get_valid_access_token("google", oauth_creds["google"])
         n = append_records_to_sheet(sheet_url, sheet_name, records, token)
-        return "success", f"📊 スプレッドシートに **{n} 件** 書き込みました！"
+        return "success", f"スプレッドシートに **{n} 件** 書き込みました。"
     except AuthError as e:
-        return "error", f"🔐 {e}"
+        return "error", f"{e}"
     except ApiUnauthorized:
         clear_tokens("google")
-        return "error", "🔐 Googleの認証が無効になりました。再ログインしてください。"
+    except ApiUnauthorized:
+        clear_tokens("google")
+        return "error", "Googleの認証が無効になりました。再ログインしてください。"
     except (ApiError, ValueError) as e:
-        return "error", f"❌ スプレッドシートへの書き込みに失敗しました: {e}"
-    except Exception as e:  # 想定外。詳細は画面に出さず、型だけ記録する
+        return "error", f"スプレッドシートへの書き込みに失敗しました: {e}"
+    except Exception as e:
         logger.error("sheet write unexpected: %s", type(e).__name__)
-        return "error", "❌ スプレッドシートへの書き込み中に予期しないエラーが発生しました。"
+        return "error", "スプレッドシートへの書き込み中に予期しないエラーが発生しました。"
 
 
 def handle_submit() -> None:
     # (a) セッション単位のクールダウン（連打防止）
     now = time.time()
     if now - st.session_state.last_fetch_time < 3.0:
-        st.warning("⏳ 連続実行を制限しています。数秒おいてから再度お試しください。")
+        st.warning("連続実行を制限しています。数秒おいてから再度お試しください。")
         return
     st.session_state.last_fetch_time = now
 
     # (b) URL検証＆ID抽出
     channel_ref = parse_channel_url(channel_url, platform)
     if channel_ref is None:
-        st.error(f"⚠️ 有効な {platform} のチャンネルまたは動画URLを入力してください。")
+        st.error(f"有効な {platform} のチャンネルまたは動画URLを入力してください。")
         return
 
     # (c) 資格情報の決定（Twitchは「独自キー」と「サーバーOAuth/アプリ」を混在させない）
@@ -318,7 +328,7 @@ def handle_submit() -> None:
     if platform == "Twitch":
         byo_id, byo_secret = client_id_input.strip(), client_secret_input.strip()
         if bool(byo_id) != bool(byo_secret):
-            st.error("⚠️ Client ID と Client Secret は両方入力してください。")
+            st.error("Client ID と Client Secret は両方入力してください。")
             return
         if byo_id:
             byo = True
@@ -342,20 +352,19 @@ def handle_submit() -> None:
         if not wait and not byo:
             wait = GLOBAL_FETCH_LIMITER.acquire("global")
         if wait:
-            st.warning(f"⏳ 混み合っています。約 {int(wait) + 1} 秒後に再度お試しください。")
+            st.warning(f"混み合っています。約 {int(wait) + 1} 秒後に再度お試しください。")
             return
 
     status_text = st.empty()
 
     def update_progress(count: int) -> None:
-        status_text.info(f"🔄 データを分割取得中... 現在 **{count} 件** 取得完了")
+        status_text.info(f"データを分割取得中... 現在 **{count} 件** 取得完了")
 
     st.session_state.pop("result", None)
     try:
         if demo:
             fetched = FetchResult(demo_records(channel_ref), "APIキーが設定されていないため、デモ用のサンプルデータを表示しています。")
         elif platform == "Twitch":
-            # OAuthトークンはサーバーOAuth利用時のみ。Client-Id と発行元アプリを一致させるため独自キーとは併用しない。
             if not byo and load_tokens("twitch") is not None and "twitch" in oauth_creds:
                 tw_kwargs["user_access_token"] = get_valid_access_token("twitch", oauth_creds["twitch"])
             fetched = fetch_twitch_data(
@@ -373,26 +382,25 @@ def handle_submit() -> None:
         if fetched.records and save_to_sheet and not demo:
             sheet_status = write_to_sheet(fetched.records)
 
-        # 再実行（ダウンロードボタン等）でも結果が消えないよう session_state に保持する
         st.session_state["result"] = {
             "records": fetched.records, "note": fetched.note, "platform": platform,
             "target_type": target_type, "demo": demo, "sheet_status": sheet_status,
         }
     except AuthError as e:
         status_text.empty()
-        st.error(f"🔐 認証エラー: {e}")
+        st.error(f"認証エラー: {e}")
     except ApiUnauthorized:
         status_text.empty()
         if platform == "Twitch":
             clear_tokens("twitch")
-        st.error("🔐 認証が無効です。再ログインするか、APIキーを確認してください。")
-    except ApiError as e:  # メッセージはURL/鍵を含まない安全な文言のみ
+        st.error("認証が無効です。再ログインするか、APIキーを確認してください。")
+    except ApiError as e:
         status_text.empty()
-        st.error(f"❌ {e}")
+        st.error(f"{e}")
     except Exception as e:
         status_text.empty()
-        logger.error("fetch unexpected: %s", type(e).__name__)  # 詳細・メッセージは画面にもログにも出さない
-        st.error("❌ 予期しないエラーが発生しました。時間をおいて再度お試しください。")
+        logger.error("fetch unexpected: %s", type(e).__name__)
+        st.error("予期しないエラーが発生しました。時間をおいて再度お試しください。")
 
 
 if submit_btn:
@@ -400,8 +408,7 @@ if submit_btn:
 
 # 10. 結果表示（取得直後も、その後の再実行でも表示される）
 def sanitize_frame(df: pd.DataFrame) -> pd.DataFrame:
-    fn = df.map if hasattr(df, "map") else df.applymap  # pandas 2.1 未満との互換
-    return fn(sanitize_cell_value)
+    return df.apply(lambda col: col.map(sanitize_cell_value))
 
 
 result = st.session_state.get("result")
@@ -409,11 +416,11 @@ if result:
     st.divider()
     st.subheader("取得結果プレビュー")
     if result["note"]:
-        (st.warning if result["demo"] else st.info)(f"ℹ️ {result['note']}")
+        (st.warning if result["demo"] else st.info)(result["note"])
     records = result["records"]
     if records:
         if not result["demo"]:
-            st.success(f"✅ {result['platform']}から **{len(records)} 件** のデータを取得しました！")
+            st.success(f"{result['platform']}から **{len(records)} 件** のデータを取得しました。")
         df = pd.DataFrame(records)[RECORD_COLUMNS]
         st.dataframe(
             df,
@@ -424,7 +431,7 @@ if result:
         if result["sheet_status"]:
             level, msg = result["sheet_status"]
             getattr(st, level)(msg)
-        csv = sanitize_frame(df).to_csv(index=False).encode("utf-8-sig")  # 数式インジェクション対策済み
+        csv = sanitize_frame(df).to_csv(index=False).encode("utf-8-sig")
         st.download_button(
             label="CSVファイルとしてダウンロード",
             data=csv,

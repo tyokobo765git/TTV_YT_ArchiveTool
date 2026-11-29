@@ -223,3 +223,7 @@ __marimo__/
 .streamlit/secrets.toml
 *.pem
 *credentials*.json
+memo.txt
+
+#claudeコード元
+app_claude.py
