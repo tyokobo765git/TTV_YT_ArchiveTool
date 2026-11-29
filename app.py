@@ -1,6 +1,8 @@
 import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta
+from twitch_api import fetch_twitch_data
+from youtube_api import fetch_youtube_data
 
 st.set_page_config(page_title="配信アーカイブ・クリップ取得ツール", layout="centered")
 
@@ -172,32 +174,96 @@ _, col_btn, _ = st.columns(3)
 with col_btn:
     submit_btn = st.button("取得を実行する", key="btn_submit", type="primary", use_container_width=True)
 
-# 5. 取得結果のプレビュー表示エリア
+# 5. 取得結果のプレビュー表示エリア（本実装＋デモフォールバック対応）
 if submit_btn:
     if not channel_url:
         st.error("⚠️ 取得先チャンネルURLを入力してください。")
     else:
-        limit_label = "上限なし（全件）" if fetch_all else f"最大 {max_results} 件"
         st.divider()
         st.subheader("取得結果プレビュー")
-        st.success(f"【{platform} / {target_type} / {limit_label}】からデータを取得しました！（※現在はUI確認用のサンプルデータです）")
 
-        sample_data = pd.DataFrame([
-            {
-                "タイトル": f"【{platform}】サンプル配信タイトル #1",
-                "配信日": datetime.now().strftime("%Y-%m-%d"),
-                "カテゴリ": "雑談 / Just Chatting",
-                "URL": channel_url,
-                "プラットフォーム": platform
-            },
-            {
-                "タイトル": f"【{platform}】サンプル配信タイトル #2",
-                "配信日": (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d"),
-                "カテゴリ": "ゲーム実況",
-                "URL": channel_url,
-                "プラットフォーム": platform
-            }
-        ])
+        # Streamlit Secrets（設定済みの場合）または画面の「詳細設定」からキーを取得
+        tw_id = client_id if platform == "Twitch" and client_id else st.secrets.get("TWITCH_CLIENT_ID", "")
+        tw_secret = client_secret if platform == "Twitch" and client_secret else st.secrets.get("TWITCH_CLIENT_SECRET", "")
+        yt_key = youtube_api_key if platform == "YouTube" and youtube_api_key else st.secrets.get("YOUTUBE_API_KEY", "")
+
+        status_text = st.empty()
+
+        def update_progress(count):
+            status_text.info(f"🔄 データを安全に分割取得中... 現在 **{count} 件** 取得完了")
+
+        try:
+            # Twitch の実データ取得
+            if platform == "Twitch" and tw_id and tw_secret:
+                records = fetch_twitch_data(
+                    channel_url=channel_url,
+                    target_type=target_type,
+                    client_id=tw_id,
+                    client_secret=tw_secret,
+                    max_results=max_results,
+                    fetch_all=fetch_all,
+                    progress_callback=update_progress
+                )
+                status_text.empty()
+                st.success(f"✅ Twitchから **{len(records)} 件** のデータを取得しました！")
+
+            # YouTube の実データ取得
+            elif platform == "YouTube" and yt_key:
+                records = fetch_youtube_data(
+                    channel_url=channel_url,
+                    target_type=target_type,
+                    api_key=yt_key,
+                    max_results=max_results,
+                    fetch_all=fetch_all,
+                    progress_callback=update_progress
+                )
+                status_text.empty()
+                st.success(f"✅ YouTubeから **{len(records)} 件** のデータを取得しました！")
+
+            # APIキーが未入力の場合はエラーにせずデモデータを表示（面接官・初見ユーザー向け）
+            else:
+                st.warning("ℹ️ APIキーが設定されていないため、デモ用のサンプルデータを表示しています。（詳細設定からキーを入力すると実データを取得できます）")
+                records = [
+                    {
+                        "配信日": datetime.now().strftime("%Y-%m-%d"),
+                        "タイトル": f"【デモ/{platform}】サンプル配信タイトル #1",
+                        "カテゴリ": "雑談 / Just Chatting",
+                        "URL": channel_url,
+                        "プラットフォーム": platform
+                    },
+                    {
+                        "配信日": (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d"),
+                        "タイトル": f"【デモ/{platform}】サンプル配信タイトル #2",
+                        "カテゴリ": "ゲーム実況",
+                        "URL": channel_url,
+                        "プラットフォーム": platform
+                    }
+                ]
+
+            if records:
+                df = pd.DataFrame(records)
+                # 表示・CSV出力の列順を明示的に固定する
+                df = df[["配信日", "タイトル", "カテゴリ", "URL", "プラットフォーム"]]
+                
+                st.dataframe(
+                    df,
+                    column_config={"URL": st.column_config.LinkColumn("動画URL")},
+                    use_container_width=True,
+                    hide_index=True
+                )
+                csv = df.to_csv(index=False).encode("utf-8-sig")
+                st.download_button(
+                    label="CSVファイルとしてダウンロード",
+                    data=csv,
+                    file_name=f"{platform}_{target_type}_list.csv",
+                    mime="text/csv"
+                )
+            else:
+                st.info("条件に一致するデータが見つかりませんでした。")
+
+        except Exception as e:
+            status_text.empty()
+            st.error(f"❌ 取得中にエラーが発生しました：{e}")
 
         st.dataframe(
             sample_data,
