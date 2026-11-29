@@ -74,21 +74,34 @@ if platform == "Twitch":
     with col_type:
         target_type = st.radio("取得対象", ["アーカイブ", "クリップ"], horizontal=True)
     with col_limit:
-        max_results = st.number_input("最大取得件数", min_value=1, max_value=100, value=20)
+        if target_type == "アーカイブ":
+            rec_text = "推奨: 100件以内（1回最大100件）"
+            default_val = 100
+        else:
+            rec_text = "推奨: 100〜500件 / 上限なし可"
+            default_val = 100
+
+        fetch_all = st.checkbox("上限なし（全件取得）", key="tw_all")
+        max_results = st.number_input(
+            f"最大取得件数（{rec_text}）",
+            min_value=1,
+            max_value=5000,
+            value=default_val,
+            disabled=fetch_all,
+            help="APIの制限を回避するため、裏側で自動的に分割して安全に取得します"
+        )
 
     channel_url = st.text_input(
         "取得先チャンネルURL",
         placeholder="https://twitch.tv"
     )
 
-    # サブスク限定などが必要な場合のみ使うOAuthログインボタン（仮UI）
     sub_only = st.checkbox("サブスク限定アーカイブも取得する")
     if sub_only:
         st.info("サブスク限定動画の取得には、Twitchアカウントでのログイン認証が必要です。")
         if st.button("Twitchアカウントでログインして認証", key="btn_twitch_oauth"):
             st.warning("※OAuthログイン連携は裏側処理の実装ステップで繋ぎ込みます。")
 
-    # 独自APIキーは初期状態で閉じておく（expanded=False）
     with st.expander("詳細設定（独自のTwitch APIキーを使う場合）", expanded=False):
         c1, c2 = st.columns(2)
         with c1:
@@ -109,14 +122,28 @@ elif platform == "YouTube":
     with col_type:
         target_type = st.radio("取得対象", ["動画", "ショート"], horizontal=True)
     with col_limit:
-        max_results = st.number_input("最大取得件数", min_value=1, max_value=100, value=20)
+        if target_type == "動画":
+            rec_text = "推奨: 50〜500件 / 上限なし可"
+            default_val = 50
+        else:
+            rec_text = "推奨: 50〜300件（判定処理あり）"
+            default_val = 50
+
+        fetch_all = st.checkbox("上限なし（全件取得）", key="yt_all")
+        max_results = st.number_input(
+            f"最大取得件数（{rec_text}）",
+            min_value=1,
+            max_value=5000,
+            value=default_val,
+            disabled=fetch_all,
+            help="YouTube APIの1日あたりの利用枠を節約する方式で安全に取得します"
+        )
 
     channel_url = st.text_input(
         "取得先チャンネルURL",
         placeholder="https://youtube.com"
     )
 
-    # 独自APIキーは初期状態で閉じておく（expanded=False）
     with st.expander("詳細設定（独自のYouTube APIキーを使う場合）", expanded=False):
         youtube_api_key = st.text_input(
             "YouTube Data API Key（[ココから確認](https://google.com)）",
@@ -124,7 +151,7 @@ elif platform == "YouTube":
             help="ログイン後、左メニューの「認証情報」→「APIキー」から確認できます"
         )
 
-# 3. 共通の出力先設定（こちらも初期状態は閉じてスッキリさせる）
+# 3. 共通の出力先設定
 with st.expander("Googleスプレッドシート保存設定（任意）", expanded=False):
     save_to_sheet = st.checkbox("取得と同時にスプレッドシートへ書き込む", value=False)
     if save_to_sheet:
@@ -150,9 +177,10 @@ if submit_btn:
     if not channel_url:
         st.error("⚠️ 取得先チャンネルURLを入力してください。")
     else:
+        limit_label = "上限なし（全件）" if fetch_all else f"最大 {max_results} 件"
         st.divider()
         st.subheader("取得結果プレビュー")
-        st.success(f"【{platform} / {target_type}】からデータを取得しました！（※現在はUI確認用のサンプルデータです）")
+        st.success(f"【{platform} / {target_type} / {limit_label}】からデータを取得しました！（※現在はUI確認用のサンプルデータです）")
 
         sample_data = pd.DataFrame([
             {
