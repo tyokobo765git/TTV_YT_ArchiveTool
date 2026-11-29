@@ -35,6 +35,8 @@ from sheets_api import append_records_to_sheet, sanitize_cell_value
 from twitch_api import fetch_twitch_data
 from youtube_api import fetch_youtube_data
 
+import html
+
 logger = logging.getLogger("app")
 
 # 1. ページ設定とログマスキング（install_log_redaction は冪等）
@@ -132,7 +134,7 @@ if oauth_config_error:
 
 
 def render_login(provider: str, label: str, missing_msg: str) -> None:
-    """ログイン用リンクを表示する。URLはセッション内に保持し、再実行ごとに生成しない。"""
+    """同じタブ（target="_self"）で遷移するログインボタンを表示する"""
     creds = oauth_creds.get(provider)
     if creds is None:
         st.warning(missing_msg)
@@ -143,7 +145,29 @@ def render_login(provider: str, label: str, missing_msg: str) -> None:
         logger.error("認可URLの生成に失敗: %s", type(exc).__name__)
         st.error("サーバーの認証設定に問題があります。管理者にご連絡ください。")
         return
-    st.link_button(label, url)
+
+    safe_url = html.escape(url, quote=True)
+    safe_label = html.escape(label)
+    st.markdown(
+        f"""
+        <a href="{safe_url}" target="_self" style="
+            display: inline-block;
+            padding: 0.55em 1.2em;
+            background-color: #ffffff;
+            color: #31333F;
+            border: 1px solid rgba(49, 51, 63, 0.25);
+            border-radius: 8px;
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 0.95rem;
+            transition: all 0.2s ease;
+        " onmouseover="this.style.borderColor='#9146FF'; this.style.color='#9146FF';"
+           onmouseout="this.style.borderColor='rgba(49, 51, 63, 0.25)'; this.style.color='#31333F';">
+            {safe_label}
+        </a>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def client_key() -> str:
