@@ -219,5 +219,7 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
-# Streamlit
+# Streamlitの秘密情報・ローカル認証ファイルをGit管理から完全に除外
 .streamlit/secrets.toml
+*.pem
+*credentials*.json
