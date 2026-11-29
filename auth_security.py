@@ -331,7 +331,7 @@ def get_browser_binding(*, secure: bool = False) -> str:
         return val
     val = secrets.token_urlsafe(32)
     st.session_state[key] = val
-    return val
+    return ""
 
 def cached_auth_url(
     provider: str,
