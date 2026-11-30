@@ -220,6 +220,16 @@ div.stButton > button[kind="secondary"]:hover {{
     opacity: 0.92;
     border-color: {active_color};
 }}
+div.stButton > button[kind="secondary"]:hover {{
+    opacity: 0.92;
+    border-color: {active_color};
+}}
+.st-key-btn_twitch button[kind="secondary"]:hover {{
+    border-color: #9146FF !important;
+}}
+.st-key-btn_youtube button[kind="secondary"]:hover {{
+    border-color: #FF0000 !important;
+}}
 
 /* プラットフォーム切り替えボタン内のSVGアイコン配置（pタグ1箇所のみに限定） */
 .st-key-btn_twitch button p::before,
