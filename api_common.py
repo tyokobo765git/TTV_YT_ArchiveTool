@@ -11,6 +11,7 @@ import logging
 import random
 import threading
 import time
+import urllib.parse
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -28,6 +29,15 @@ MAX_RETRIES = 3
 MAX_WAIT_SECONDS = 20              # 1回の待機の上限
 RECORD_COLUMNS = ["配信日", "タイトル", "カテゴリ", "URL", "プラットフォーム"]
 DISPLAY_TZ = timezone(timedelta(hours=9))  # 配信日の表示タイムゾーン（JST）。UTC にしたい場合は timezone.utc
+
+# チャンネルアイコン・バナー画像の許可ドメイン（SSRF / 任意URL埋め込み防止）
+_ALLOWED_IMAGE_HOSTS = frozenset({
+    "static-cdn.jtvnw.net",
+    "clips-media-assets2.twitch.tv",
+    "://ggpht.com",
+    "://googleusercontent.com",
+    "://googleusercontent.com",
+})
 
 
 # ---------- 例外（メッセージはそのまま画面に出してよい内容のみ） ----------
@@ -49,9 +59,29 @@ class ApiForbidden(ApiError):
 class FetchResult:
     records: list = field(default_factory=list)
     note: str = ""  # 打ち切り等をユーザーに知らせる補足
+    channel_info: Optional[dict] = None  # チャンネル名・アイコンURL・バナーURL等
 
 
 # ---------- 共通ユーティリティ ----------
+def sanitize_image_url(url: object) -> str:
+    """外部API由来の画像URLを検証する。許可されたCDNの https URL のみ通し、それ以外は空文字を返す。"""
+    if not isinstance(url, str):
+        return ""
+    u = url.strip()
+    if not u or len(u) > 500:
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(u)
+    except ValueError:
+        return ""
+    if parsed.scheme != "https" or parsed.username or parsed.password or parsed.fragment:
+        return ""
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if host not in _ALLOWED_IMAGE_HOSTS:
+        return ""
+    return u
+
+
 def resolve_limit(max_results: object, fetch_all: bool) -> int:
     """UI の件数指定を、サーバー側の上限内の整数に正規化する。"""
     if fetch_all:

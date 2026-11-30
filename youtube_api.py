@@ -17,16 +17,18 @@ from api_common import (
     format_date,
     request_json,
     resolve_limit,
+    sanitize_image_url,
 )
 from auth_security import ChannelRef
 
-BASE = "https://www.googleapis.com/youtube/v3"
+BASE = "https://googleapis.com"
 MAX_SCAN_ITEMS = 10000  # 絞り込みのために走査する最大アイテム数（クォータ保護）
 
 # YouTube Shorts は現在最大約3分。API に「ショートか」を示す項目は無いため、長さによる推定。
 SHORTS_MAX_SECONDS = 180
 
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+_CHANNEL_ID = re.compile(r"UC[A-Za-z0-9_-]{22}")
 _DURATION = re.compile(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?")
 
 
@@ -51,20 +53,69 @@ def parse_iso8601_duration(duration_str: str) -> int:
     return d * 86400 + h * 3600 + mi * 60 + s
 
 
-def get_uploads_playlist_id(channel_ref: ChannelRef, api_key: str) -> str:
-    """チャンネルの「アップロード済み動画」再生リストIDを取得する。"""
-    params = {"part": "contentDetails"}
-    if channel_ref.identifier.startswith("@"):
-        params["forHandle"] = channel_ref.identifier
+def _extract_youtube_channel_info(ch_item: dict) -> dict:
+    """YouTube channels レスポンスから表示用のチャンネル情報を安全に抽出する。"""
+    cid = str(ch_item.get("id") or "").strip()
+    snippet = ch_item.get("snippet") or {}
+    branding = ch_item.get("brandingSettings") or {}
+    image_cfg = branding.get("image") or {}
+    thumbs = snippet.get("thumbnails") or {}
+
+    title = str(snippet.get("title") or "YouTube Channel").strip()
+    custom_url = str(snippet.get("customUrl") or "").strip()
+    description = str(snippet.get("description") or "").strip()
+
+    raw_avatar = (
+        (thumbs.get("high") or {}).get("url")
+        or (thumbs.get("medium") or {}).get("url")
+        or (thumbs.get("default") or {}).get("url")
+        or ""
+    )
+    avatar_url = sanitize_image_url(raw_avatar)
+
+    # YouTube バナーは =w1920 などのサイズ指定パラメータを付与すると高解像度で取得できる
+    raw_banner = str(image_cfg.get("bannerExternalUrl") or "").strip()
+    banner_url = sanitize_image_url(raw_banner)
+    if banner_url and "=" not in banner_url.split("/")[-1]:
+        banner_url = f"{banner_url}=w1920"
+
+    if custom_url.startswith("@"):
+        channel_url = f"https://youtube.com{custom_url}"
+    elif _CHANNEL_ID.fullmatch(cid):
+        channel_url = f"https://youtube.comchannel/{cid}"
     else:
-        params["id"] = channel_ref.identifier
-    items = _yt_get("channels", params, api_key).get("items") or []
-    if not items:
-        raise ApiError(f"YouTubeチャンネル '{channel_ref.identifier}' が見つかりませんでした。")
+        channel_url = "https://youtube.com"
+
+    return {
+        "platform": "YouTube",
+        "name": title,
+        "handle": custom_url if custom_url.startswith("@") else "",
+        "description": description[:140],
+        "avatar_url": avatar_url,
+        "banner_url": banner_url,
+        "channel_url": channel_url,
+    }
+
+
+def _fetch_channel_bundle(params: dict, api_key: str) -> tuple[str, dict]:
+    """(uploads_playlist_id, channel_info) を1回の channels.list 呼び出し（クォータ1）で取得する。"""
+    query = dict(params, part="contentDetails,snippet,brandingSettings")
+    items = _yt_get("channels", query, api_key).get("items") or []
+    ch_item = next(iter(items), None)
+    if not isinstance(ch_item, dict):
+        raise ApiError("YouTubeチャンネルが見つかりませんでした。")
     try:
-        return items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
-    except (KeyError, TypeError, IndexError):
+        uploads_id = ch_item["contentDetails"]["relatedPlaylists"]["uploads"]
+    except (KeyError, TypeError):
         raise ApiError("YouTube API: チャンネル情報の形式が不正です。") from None
+    return uploads_id, _extract_youtube_channel_info(ch_item)
+
+
+def get_uploads_playlist_id(channel_ref: ChannelRef, api_key: str) -> str:
+    """後方互換: チャンネルの「アップロード済み動画」再生リストIDを取得する。"""
+    params = {"forHandle": channel_ref.identifier} if channel_ref.identifier.startswith("@") else {"id": channel_ref.identifier}
+    uploads_id, _ = _fetch_channel_bundle(params, api_key)
+    return uploads_id
 
 
 def _is_short(detail: dict) -> bool:
@@ -74,7 +125,7 @@ def _is_short(detail: dict) -> bool:
 
 def _record(vid: str, detail: dict, fallback_date: str = "") -> dict:
     snippet = detail.get("snippet") or {}
-    link = f"https://www.youtube.com/shorts/{vid}" if _is_short(detail) else f"https://www.youtube.com/watch?v={vid}"
+    link = f"https://youtube.comshorts/{vid}" if _is_short(detail) else f"https://youtube.comwatch?v={vid}"
     return {
         "配信日": format_date(snippet.get("publishedAt") or fallback_date),
         "タイトル": str(snippet.get("title") or "無題"),
@@ -107,10 +158,22 @@ def fetch_youtube_data(
     # --- 個別動画URL ---
     if channel_ref.kind == "video":
         details = _video_details([channel_ref.identifier], api_key)
-        return FetchResult([_record(vid, d) for vid, d in details.items() if _VIDEO_ID.fullmatch(vid)])
+        recs = [_record(vid, d) for vid, d in details.items() if _VIDEO_ID.fullmatch(vid)]
+        ch_info = None
+        first_detail = next(iter(details.values()), None)
+        if isinstance(first_detail, dict):
+            cid = (first_detail.get("snippet") or {}).get("channelId")
+            if isinstance(cid, str) and _CHANNEL_ID.fullmatch(cid):
+                try:
+                    _, ch_info = _fetch_channel_bundle({"id": cid}, api_key)
+                except ApiError:
+                    ch_info = None
+        return FetchResult(recs, channel_info=ch_info)
 
     # --- チャンネルURL（playlistItems でクォータ節約） ---
-    playlist_id = get_uploads_playlist_id(channel_ref, api_key)
+    ch_params = {"forHandle": channel_ref.identifier} if channel_ref.identifier.startswith("@") else {"id": channel_ref.identifier}
+    playlist_id, channel_info = _fetch_channel_bundle(ch_params, api_key)
+
     want_short = target_type == "ショート"
     results: list = []
     scanned = 0
@@ -164,4 +227,4 @@ def fetch_youtube_data(
             break
         time.sleep(0.2)
 
-    return FetchResult(results[:limit], note)
+    return FetchResult(results[:limit], note, channel_info=channel_info)

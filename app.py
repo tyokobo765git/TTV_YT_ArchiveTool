@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import logging
 import time
 from datetime import datetime, timedelta
@@ -15,6 +16,7 @@ from api_common import (
     ApiError,
     ApiUnauthorized,
     FetchResult,
+    sanitize_image_url,
 )
 from auth_security import (
     AuthError,
@@ -37,8 +39,6 @@ from sheets_api import append_records_to_sheet, sanitize_cell_value
 from twitch_api import fetch_twitch_data
 from youtube_api import fetch_youtube_data
 
-import html
-
 logger = logging.getLogger("app")
 
 # 1. ページ設定とログマスキング（install_log_redaction は冪等）
@@ -54,7 +54,7 @@ def build_oauth_credentials() -> tuple[dict, str]:
         "twitch": (get_secret("TWITCH_CLIENT_ID"), get_secret("TWITCH_CLIENT_SECRET")),
         "google": (get_secret("GOOGLE_CLIENT_ID"), get_secret("GOOGLE_CLIENT_SECRET")),
     }
-    configured = {k: v for k, v in candidates.items() if v[0] and v[1]}
+    configured = {k: v for k, v in candidates.items() if all(v)}
     if not configured:
         return {}, ""
     if not redirect_uri:
@@ -76,10 +76,7 @@ binding = ""
 
 
 def close_this_tab() -> None:
-    """新規タブ自身を閉じる試行。ブラウザが許可しない場合は何も起きない（案内文で補う）。
-
-    Community Cloud ではアプリ自体が iframe 内なので top も閉じる対象にする。
-    """
+    """新規タブ自身を閉じる試行。ブラウザが許可しない場合は何も起きない（案内文で補う）。"""
     script = (
         "<script>(function(){"
         "try{window.top.close();}catch(e){}"
@@ -87,9 +84,9 @@ def close_this_tab() -> None:
         "})();</script>"
     )
     try:
-        st.html(script, unsafe_allow_javascript=True)  # 新しい Streamlit
+        st.html(script, unsafe_allow_javascript=True)
     except TypeError:
-        import streamlit.components.v1 as components  # 旧バージョン向けフォールバック
+        import streamlit.components.v1 as components
         components.html(script, height=0)
 
 
@@ -111,7 +108,7 @@ if callback_error:
 if callback_provider is not None:
     st.success("認証が完了しました。自動的に閉じない場合はこのタブを閉じて元の画面にお戻りください。")
     close_this_tab()
-    st.stop()  # 新規タブ側ではここで描画を止める（トークンは元タブが回収する）
+    st.stop()
 
 # 4. セッション状態の初期化
 st.session_state.setdefault("platform", "Twitch")
@@ -122,52 +119,242 @@ claimed_provider = st.session_state.pop("_oauth_just_claimed", None)
 if claimed_provider in ("twitch", "google"):
     st.toast(f"{claimed_provider.capitalize()} のOAuth認証が完了しました。")
 
-# 家電スイッチ風ボタンのカスタムCSS
-st.markdown("""
-<style>
-div.stButton > button {
-    height: 3.0em;
-    font-weight: bold;
-    font-size: 1.0rem;
-    border-radius: 8px;
-    transition: all 0.2s ease;
-}
-div.stButton > button[kind="secondary"] {
-    opacity: 0.45;
-    background-color: #f0f2f6;
-    color: #555555;
-    border: 1px solid #dcdcdc;
-}
-div.stButton > button[kind="secondary"]:hover {
-    opacity: 0.75;
-}
-</style>
-""", unsafe_allow_html=True)
-
 active_color = "#9146FF" if st.session_state.platform == "Twitch" else "#FF0000"
+active_hover = "#772CE8" if st.session_state.platform == "Twitch" else "#CC0000"
+
+# プラットフォームボタン用インラインSVGアイコン（データURI化）
+_TW_ICON_FILL = "%23FFFFFF" if st.session_state.platform == "Twitch" else "%239146FF"
+_YT_ICON_FILL = "%23FFFFFF" if st.session_state.platform == "YouTube" else "%23FF0000"
+
+_TW_SVG_URI = (
+    f"data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 24 24' fill='{_TW_ICON_FILL}'%3E"
+    "%3Cpath d='M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z'/%3E%3C/svg%3E"
+)
+_YT_SVG_URI = (
+    f"data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 24 24' fill='{_YT_ICON_FILL}'%3E"
+    "%3Cpath d='M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z'/%3E%3C/svg%3E"
+)
+
+# 取得済みチャンネルのバナーがある場合はページ全体の背景に薄く投影する
+_saved_result = st.session_state.get("result") or {}
+_saved_ch = _saved_result.get("channel_info") or {}
+_bg_banner_url = sanitize_image_url(_saved_ch.get("banner_url", ""))
+_bg_banner_css = ""
+if _bg_banner_url:
+    _safe_bg = html.escape(_bg_banner_url, quote=True)
+    _bg_banner_css = f"""
+    .stApp::before {{
+        content: "";
+        position: fixed;
+        inset: 0;
+        background-image: url("{_safe_bg}");
+        background-size: cover;
+        background-position: center top;
+        background-repeat: no-repeat;
+        opacity: 0.11;
+        pointer-events: none;
+        z-index: 0;
+        mask-image: linear-gradient(to bottom, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.35) 55%, rgba(0,0,0,0.08) 100%);
+        -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.35) 55%, rgba(0,0,0,0.08) 100%);
+    }}
+    """
+
+# 全体デザイン・家電スイッチ・数値入力+-非表示・レスポンシブ対応のカスタムCSS
 st.markdown(f"""
 <style>
+{_bg_banner_css}
+
+.block-container {{
+    padding-top: 2.2rem;
+    padding-bottom: 3rem;
+    max-width: 780px;
+    position: relative;
+    z-index: 1;
+}}
+
+/* ヘッダーエリア */
+.app-header {{
+    border-left: 4px solid {active_color};
+    padding-left: 14px;
+    margin-bottom: 1.5rem;
+}}
+.app-title {{
+    font-size: 1.65rem;
+    font-weight: 700;
+    margin: 0;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+}}
+.app-subtitle {{
+    font-size: 0.88rem;
+    opacity: 0.75;
+    margin-top: 4px;
+    margin-bottom: 0;
+}}
+
+/* 家電スイッチ風ボタン・アクションボタン共通 */
+div.stButton > button {{
+    height: 2.95em;
+    font-weight: 700;
+    font-size: 0.98rem;
+    border-radius: 8px;
+    transition: all 0.18s ease;
+}}
 div.stButton > button[kind="primary"] {{
     background-color: {active_color};
     border-color: {active_color};
-    color: white;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+    color: #FFFFFF;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
 }}
 div.stButton > button[kind="primary"]:hover {{
-    background-color: {active_color};
+    background-color: {active_hover};
+    border-color: {active_hover};
+    color: #FFFFFF;
+}}
+div.stButton > button[kind="secondary"] {{
+    opacity: 0.65;
+    border: 1px solid rgba(128, 128, 128, 0.35);
+}}
+div.stButton > button[kind="secondary"]:hover {{
+    opacity: 0.92;
     border-color: {active_color};
-    opacity: 0.9;
+}}
+
+/* プラットフォーム切り替えボタン内のSVGアイコン配置 */
+.st-key-btn_twitch button p::before,
+.st-key-btn_youtube button p::before {{
+    content: "";
+    display: inline-block;
+    width: 1.15em;
+    height: 1.15em;
+    margin-right: 0.48em;
+    vertical-align: -0.2em;
+    background-size: contain;
+    background-repeat: no-repeat;
+    background-position: center;
+}}
+.st-key-btn_twitch button p::before {{
+    background-image: url("{_TW_SVG_URI}");
+}}
+.st-key-btn_youtube button p::before {{
+    background-image: url("{_YT_SVG_URI}");
+}}
+
+/* 数値入力の +- ステッパーボタンを非表示にする */
+button[data-testid="stNumberInputStepUp"],
+button[data-testid="stNumberInputStepDown"] {{
+    display: none !important;
+}}
+
+/* 認証ステータスカード */
+.auth-card {{
+    background-color: var(--secondary-background-color);
+    border: 1px solid rgba(128, 128, 128, 0.22);
+    border-radius: 10px;
+    padding: 12px 16px;
+    margin-top: 10px;
+    margin-bottom: 6px;
+}}
+
+/* チャンネルプロフィールカード（結果プレビュー直下） */
+.channel-card {{
+    position: relative;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    background-color: var(--secondary-background-color);
+    margin-top: 8px;
+    margin-bottom: 16px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+}}
+.channel-banner {{
+    height: 115px;
+    width: 100%;
+    background-size: cover;
+    background-position: center;
+    background-color: {active_color};
+    opacity: 0.92;
+}}
+.channel-body {{
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 18px 14px 18px;
+}}
+.channel-avatar {{
+    width: 62px;
+    height: 62px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 3px solid var(--background-color);
+    margin-top: -36px;
+    background-color: var(--secondary-background-color);
+    flex-shrink: 0;
+}}
+.channel-meta {{
+    min-width: 0;
+    flex: 1;
+}}
+.channel-name {{
+    font-size: 1.12rem;
+    font-weight: 700;
+    margin: 0;
+    line-height: 1.3;
+    text-decoration: none;
+    color: var(--text-color);
+}}
+.channel-name:hover {{
+    color: {active_color};
+    text-decoration: underline;
+}}
+.channel-handle {{
+    font-size: 0.84rem;
+    opacity: 0.72;
+    margin-left: 6px;
+}}
+.channel-desc {{
+    font-size: 0.84rem;
+    opacity: 0.8;
+    margin: 4px 0 0 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}}
+
+/* スマホ画面（768px以下）での最適化 */
+@media (max-width: 768px) {{
+    .block-container {{
+        padding-top: 1.4rem;
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }}
+    .app-title {{
+        font-size: 1.35rem;
+    }}
+    .channel-banner {{
+        height: 86px;
+    }}
+    .channel-avatar {{
+        width: 52px;
+        height: 52px;
+        margin-top: -28px;
+    }}
 }}
 </style>
 """, unsafe_allow_html=True)
 
-st.title("配信データ取得ツール")
+st.markdown("""
+<div class="app-header">
+    <p class="app-title">配信データ取得ツール</p>
+    <p class="app-subtitle">Twitch・YouTubeの配信アーカイブや動画一覧を安全に取得・出力</p>
+</div>
+""", unsafe_allow_html=True)
+
 if oauth_config_error:
     st.warning(oauth_config_error)
 
-
 def render_login(provider: str, label: str, missing_msg: str) -> None:
-    """新規タブ（target="_blank"）で認可画面を開くログインリンクを表示する"""
+    '''新規タブ（target="_blank"）で認可画面を開くログインリンクを表示する'''
     creds = oauth_creds.get(provider)
     if creds is None:
         st.warning(missing_msg)
@@ -181,6 +368,7 @@ def render_login(provider: str, label: str, missing_msg: str) -> None:
 
     safe_url = html.escape(url, quote=True)
     safe_label = html.escape(label)
+    hover_color = "#9146FF" if provider == "twitch" else "#FF0000"
     st.markdown(
         f"""
         <a href="{safe_url}" target="_blank" rel="noopener noreferrer" style="
@@ -194,7 +382,7 @@ def render_login(provider: str, label: str, missing_msg: str) -> None:
             font-weight: 600;
             font-size: 0.95rem;
             transition: all 0.2s ease;
-        " onmouseover="this.style.borderColor='#9146FF'; this.style.color='#9146FF';"
+        " onmouseover="this.style.borderColor='{hover_color}'; this.style.color='{hover_color}';"
            onmouseout="this.style.borderColor='rgba(49, 51, 63, 0.25)'; this.style.color='#31333F';">
             {safe_label}
         </a>
@@ -203,21 +391,21 @@ def render_login(provider: str, label: str, missing_msg: str) -> None:
     )
     st.caption("別のタブで認証を完了すると、この画面が自動的にログイン済み表示に切り替わります。")
     if st.button("ログインリンクを更新", key=f"btn_refresh_login_{provider}"):
-        discard_cached_auth(provider)  # 新しい state / nonce を発行させる
+        discard_cached_auth(provider)
         st.rerun()
 
 
 @st.fragment(run_every=2)
 def poll_oauth_handoff() -> None:
-    """元タブ: 2秒ごとに「引き渡しストア」だけを軽量に確認し、回収できたらアプリ全体を再実行する。"""
+    '''元タブ: 2秒ごとに「引き渡しストア」だけを軽量に確認し、回収できたらアプリ全体を再実行する。'''
     for p in oauth_creds:
         if load_tokens(p) is None and claim_handed_off_tokens(p) is not None:
             st.session_state["_oauth_just_claimed"] = p
-            st.rerun()  # 既定の scope="app" でアプリ全体を再実行 -> ログイン済み表示へ
+            st.rerun()
 
 
 def client_key() -> str:
-    """レート制限用のクライアント識別子。"""
+    '''レート制限用のクライアント識別子。'''
     try:
         xff = st.context.headers.get("X-Forwarded-For", "")
     except Exception:
@@ -273,8 +461,6 @@ else:
             "Google OAuthを利用するには、サーバー側のSecretsにGoogleキーを設定してください。",
         )
 
-# どちらかのプロバイダで「認可リンクを発行済み かつ 未ログイン」の間だけポーリングする。
-# 表示中のプラットフォームと無関係に確認するので、待機中にタブを切り替えても取りこぼさない。
 if any(load_tokens(p) is None and has_pending_handoff(p) for p in oauth_creds):
     poll_oauth_handoff()
 
@@ -286,16 +472,43 @@ client_secret_input = ""
 youtube_api_key_input = ""
 cap_note = f"（安全のため最大 {HARD_MAX_RESULTS} 件）"
 
+
+def render_limit_selector(presets: tuple, default_val: int, key_prefix: str) -> tuple[int, bool]:
+    '''プリセットプルダウン + 自由入力（+-ボタンなし） + 上限なしチェックボックスを描画する。'''
+    fetch_all = st.checkbox(f"上限なし（全件取得）{cap_note}", key=f"{key_prefix}_all")
+    options = tuple(f"{n} 件" for n in presets) + ("任意の件数を直接入力",)
+    default_label = f"{default_val} 件" if default_val in presets else options[-1]
+    selected = st.selectbox(
+        "最大取得件数",
+        options=options,
+        index=options.index(default_label),
+        disabled=fetch_all,
+        key=f"{key_prefix}_preset",
+    )
+    if selected == "任意の件数を直接入力":
+        val = st.number_input(
+            f"取得件数を入力（1〜{HARD_MAX_RESULTS}件）",
+            min_value=1,
+            max_value=HARD_MAX_RESULTS,
+            value=default_val,
+            step=1,
+            disabled=fetch_all,
+            key=f"{key_prefix}_custom_num",
+        )
+        return int(val), fetch_all
+    num_str = next(iter(selected.split()), str(default_val))
+    return int(num_str), fetch_all
+
+
 if platform == "Twitch":
     col_type, col_limit = st.columns(2)
     with col_type:
-        target_type = st.radio("取得対象", ["アーカイブ", "クリップ"], horizontal=True)
+        target_type = st.radio("取得対象", ("アーカイブ", "クリップ"), horizontal=True)
     with col_limit:
-        rec_text = "推奨: 100件以内（1回最大100件）" if target_type == "アーカイブ" else "推奨: 100〜500件"
-        fetch_all = st.checkbox(f"上限なし（全件取得）{cap_note}", key="tw_all")
-        max_results = st.number_input(
-            f"最大取得件数（{rec_text}）", min_value=1, max_value=HARD_MAX_RESULTS, value=100, disabled=fetch_all,
-        )
+        if target_type == "アーカイブ":
+            max_results, fetch_all = render_limit_selector((10, 50, 100), 100, "tw_arc")
+        else:
+            max_results, fetch_all = render_limit_selector((50, 100), 50, "tw_clip")
 
     channel_url = st.text_input("取得先チャンネルURL", placeholder="https://twitch.tv")
 
@@ -304,27 +517,23 @@ if platform == "Twitch":
         c1, c2 = st.columns(2)
         with c1:
             client_id_input = st.text_input(
-                "Twitch Client ID（[ココから確認](https://twitch.tv)）", type="password")
+                "Twitch Client ID（[Twitch Developer Console](https://twitch.tv)）", type="password")
         with c2:
             client_secret_input = st.text_input(
-                "Twitch Client Secret（[ココから確認](https://twitch.tv)）", type="password")
+                "Twitch Client Secret（[Twitch Developer Console](https://twitch.tv)）", type="password")
 
 else:  # YouTube
     col_type, col_limit = st.columns(2)
     with col_type:
-        target_type = st.radio("取得対象", ["動画", "ショート"], horizontal=True)
+        target_type = st.radio("取得対象", ("動画", "ショート"), horizontal=True)
     with col_limit:
-        rec_text = "推奨: 50〜500件" if target_type == "動画" else "推奨: 50〜300件（判定処理あり）"
-        fetch_all = st.checkbox(f"上限なし（全件取得）{cap_note}", key="yt_all")
-        max_results = st.number_input(
-            f"最大取得件数（{rec_text}）", min_value=1, max_value=HARD_MAX_RESULTS, value=50, disabled=fetch_all,
-        )
+        max_results, fetch_all = render_limit_selector((50, 100, 150), 50, f"yt_{target_type}")
 
     channel_url = st.text_input("取得先チャンネルURL", placeholder="https://youtube.com")
 
     with st.expander("詳細設定（独自のYouTube APIキーを使う場合）", expanded=False):
         youtube_api_key_input = st.text_input(
-            "YouTube Data API Key（[ココから確認](https://google.com)）",
+            "YouTube Data API Key（[Google Cloud Console](https://google.com)）",
             type="password",
         )
 
@@ -358,8 +567,20 @@ def demo_records(channel_ref) -> list:
     ]
 
 
+def demo_channel_info(channel_ref) -> dict:
+    return {
+        "platform": platform,
+        "name": f"{channel_ref.identifier}（デモ表示）",
+        "handle": channel_ref.identifier if channel_ref.identifier.startswith("@") else f"@{channel_ref.identifier}",
+        "description": "APIキー未設定のためデモ用チャンネル情報を表示しています。",
+        "avatar_url": "",
+        "banner_url": "",
+        "channel_url": channel_ref.canonical_url,
+    }
+
+
 def write_to_sheet(records: list) -> tuple[str, str]:
-    """(レベル, メッセージ)。書き込みの失敗は取得結果の表示を妨げない。"""
+    '''(レベル, メッセージ)。書き込みの失敗は取得結果の表示を妨げない。'''
     if not sheet_url:
         return "warning", "保存先スプレッドシートURLが未入力のため、書き込みをスキップしました。"
     if load_tokens("google") is None or "google" not in oauth_creds:
@@ -370,8 +591,6 @@ def write_to_sheet(records: list) -> tuple[str, str]:
         return "success", f"スプレッドシートに **{n} 件** 書き込みました。"
     except AuthError as e:
         return "error", f"{e}"
-    except ApiUnauthorized:
-        clear_tokens("google")
     except ApiUnauthorized:
         clear_tokens("google")
         return "error", "Googleの認証が無効になりました。再ログインしてください。"
@@ -438,7 +657,11 @@ def handle_submit() -> None:
     st.session_state.pop("result", None)
     try:
         if demo:
-            fetched = FetchResult(demo_records(channel_ref), "APIキーが設定されていないため、デモ用のサンプルデータを表示しています。")
+            fetched = FetchResult(
+                demo_records(channel_ref),
+                "APIキーが設定されていないため、デモ用のサンプルデータを表示しています。",
+                channel_info=demo_channel_info(channel_ref),
+            )
         elif platform == "Twitch":
             if not byo and load_tokens("twitch") is not None and "twitch" in oauth_creds:
                 tw_kwargs["user_access_token"] = get_valid_access_token("twitch", oauth_creds["twitch"])
@@ -458,9 +681,17 @@ def handle_submit() -> None:
             sheet_status = write_to_sheet(fetched.records)
 
         st.session_state["result"] = {
-            "records": fetched.records, "note": fetched.note, "platform": platform,
-            "target_type": target_type, "demo": demo, "sheet_status": sheet_status,
+            "records": fetched.records,
+            "note": fetched.note,
+            "platform": platform,
+            "target_type": target_type,
+            "demo": demo,
+            "sheet_status": sheet_status,
+            "channel_info": fetched.channel_info,
         }
+        st.session_state["_scroll_to_result"] = True
+        # ページ上部CSSの背景バナー（.stApp::before）を即座に反映させるため再実行する
+        st.rerun()
     except AuthError as e:
         status_text.empty()
         st.error(f"認証エラー: {e}")
@@ -481,15 +712,94 @@ def handle_submit() -> None:
 if submit_btn:
     handle_submit()
 
+
 # 10. 結果表示（取得直後も、その後の再実行でも表示される）
 def sanitize_frame(df: pd.DataFrame) -> pd.DataFrame:
     return df.apply(lambda col: col.map(sanitize_cell_value))
 
 
+def render_channel_card(ch_info: dict) -> None:
+    '''取得結果プレビューとデータ一覧の間にチャンネルのバナー・アイコン・名前カードを描画する。'''
+    if not isinstance(ch_info, dict) or not ch_info:
+        return
+    name = html.escape(str(ch_info.get("name") or "チャンネル"))
+    handle = html.escape(str(ch_info.get("handle") or ""))
+    desc = html.escape(str(ch_info.get("description") or ""))
+    ch_url_raw = str(ch_info.get("channel_url") or "")
+    ch_url = html.escape(ch_url_raw, quote=True) if ch_url_raw.startswith("https://") else "#"
+
+    avatar_url = sanitize_image_url(ch_info.get("avatar_url", ""))
+    banner_url = sanitize_image_url(ch_info.get("banner_url", ""))
+
+    banner_style = (
+        f"background-image: url('{html.escape(banner_url, quote=True)}');"
+        if banner_url
+        else ""
+    )
+    if avatar_url:
+        avatar_html = f'<img class="channel-avatar" src="{html.escape(avatar_url, quote=True)}" alt="icon">'
+    else:
+        initial = html.escape((str(ch_info.get("name") or "C")[:1]).upper())
+        avatar_html = (
+            f'<div class="channel-avatar" style="display:flex;align-items:center;justify-content:center;'
+            f'font-weight:700;font-size:1.3rem;">{initial}</div>'
+        )
+
+    handle_html = f'<span class="channel-handle">{handle}</span>' if handle else ""
+    desc_html = f'<p class="channel-desc">{desc}</p>' if desc else ""
+
+    st.markdown(
+        f"""
+        <div class="channel-card">
+            <div class="channel-banner" style="{banner_style}"></div>
+            <div class="channel-body">
+                {avatar_html}
+                <div class="channel-meta">
+                    <div>
+                        <a class="channel-name" href="{ch_url}" target="_blank" rel="noopener noreferrer">{name}</a>
+                        {handle_html}
+                    </div>
+                    {desc_html}
+                </div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def scroll_to_result_anchor() -> None:
+    '''取得完了直後のみ、取得結果プレビュー位置まで自動スクロールする。'''
+    script = """
+    <script>
+    (function() {
+        function go() {
+            const doc = window.parent ? window.parent.document : document;
+            const el = doc.getElementById("result-preview-anchor");
+            if (el) {
+                el.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+        }
+        setTimeout(go, 150);
+    })();
+    </script>
+    """
+    try:
+        st.html(script, unsafe_allow_javascript=True)
+    except TypeError:
+        import streamlit.components.v1 as components
+        components.html(script, height=0)
+
+
 result = st.session_state.get("result")
 if result:
     st.divider()
+    st.markdown('<div id="result-preview-anchor"></div>', unsafe_allow_html=True)
     st.subheader("取得結果プレビュー")
+
+    # 取得先チャンネルのアイコン・バナー・アカウント名を表示
+    render_channel_card(result.get("channel_info") or {})
+
     if result["note"]:
         (st.warning if result["demo"] else st.info)(result["note"])
     records = result["records"]
@@ -515,3 +825,6 @@ if result:
         )
     else:
         st.info("条件に一致するデータが見つかりませんでした。")
+
+    if st.session_state.pop("_scroll_to_result", False):
+        scroll_to_result_anchor()

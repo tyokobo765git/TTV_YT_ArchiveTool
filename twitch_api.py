@@ -15,11 +15,12 @@ from api_common import (
     format_date,
     request_json,
     resolve_limit,
+    sanitize_image_url,
 )
 from auth_security import ChannelRef
 
-TOKEN_URL = "https://id.twitch.tv/oauth2/token"
-HELIX = "https://api.twitch.tv/helix"
+TOKEN_URL = "https://twitch.tv"
+HELIX = "https://twitch.tv"
 
 _VIDEO_ID = re.compile(r"[0-9]{1,20}")
 _CLIP_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -65,6 +66,25 @@ def _invalidate_cached_token(client_id: str) -> None:
         _TOKEN_CACHE.pop(client_id, None)
 
 
+def _extract_twitch_channel_info(user: dict) -> dict:
+    """Twitch users レスポンスから表示用のチャンネル情報を安全に抽出する。"""
+    login = str(user.get("login") or "").strip().lower()
+    display_name = str(user.get("display_name") or login or "Twitch Channel").strip()
+    description = str(user.get("description") or "").strip()
+    avatar_url = sanitize_image_url(user.get("profile_image_url"))
+    banner_url = sanitize_image_url(user.get("offline_image_url"))
+    channel_url = f"https://twitch.tv{login}" if login else "https://twitch.tv"
+    return {
+        "platform": "Twitch",
+        "name": display_name,
+        "handle": f"@{login}" if login else "",
+        "description": description[:140],
+        "avatar_url": avatar_url,
+        "banner_url": banner_url,
+        "channel_url": channel_url,
+    }
+
+
 def _video_record(item: dict) -> Optional[dict]:
     vid = item.get("id")
     if not isinstance(vid, str) or not _VIDEO_ID.fullmatch(vid):
@@ -73,7 +93,7 @@ def _video_record(item: dict) -> Optional[dict]:
         "配信日": format_date(item.get("created_at")),
         "タイトル": str(item.get("title") or "無題"),
         "カテゴリ": "アーカイブ配信",
-        "URL": f"https://www.twitch.tv/videos/{vid}",  # API の url は信用せず ID から再構築
+        "URL": f"https://twitch.tvvideos/{vid}",  # API の url は信用せず ID から再構築
         "プラットフォーム": "Twitch",
     }
 
@@ -86,7 +106,7 @@ def _clip_record(item: dict) -> Optional[dict]:
         "配信日": format_date(item.get("created_at")),
         "タイトル": str(item.get("title") or "無題"),
         "カテゴリ": "-",  # 取得後にゲーム名へ置換
-        "URL": f"https://clips.twitch.tv/{cid}",
+        "URL": f"https://twitch.tv{cid}",
         "プラットフォーム": "Twitch",
     }
 
@@ -102,12 +122,7 @@ def fetch_twitch_data(
     progress_callback: Optional[Callable[[int], None]] = None,
     cache_app_token: bool = False,
 ) -> FetchResult:
-    """検証済み ChannelRef を使い、アーカイブまたはクリップを取得する。
-
-    user_access_token を渡す場合、client_id にはそのトークンを発行したアプリのものを渡すこと
-    （Twitch は Client-Id とトークンの発行元が一致しないと 401 を返す）。
-    cache_app_token は、サーバー所有の資格情報を使う場合にのみ True にする。
-    """
+    """検証済み ChannelRef を使い、アーカイブまたはクリップを取得する。"""
     if channel_ref.platform != "twitch":
         raise ValueError("Twitch以外のURLが渡されました。")
     if not client_id:
@@ -142,14 +157,24 @@ def fetch_twitch_data(
     # --- 個別動画URL ---
     if channel_ref.kind == "video":
         body = call("videos", {"id": channel_ref.identifier})
-        recs = [r for r in (_video_record(i) for i in body.get("data") or []) if r]
-        return FetchResult(recs)
+        raw_items = body.get("data") or []
+        recs = [r for r in (_video_record(i) for i in raw_items) if r]
+        ch_info = None
+        first_item = next(iter(raw_items), None)
+        if isinstance(first_item, dict) and isinstance(first_item.get("user_id"), str):
+            u_list = call("users", {"id": first_item["user_id"]}).get("data") or []
+            u_obj = next(iter(u_list), None)
+            if isinstance(u_obj, dict):
+                ch_info = _extract_twitch_channel_info(u_obj)
+        return FetchResult(recs, channel_info=ch_info)
 
     # --- チャンネルURL ---
     users = call("users", {"login": channel_ref.identifier}).get("data") or []
-    if not users or not isinstance(users[0].get("id"), str):
+    user_obj = next(iter(users), None)
+    if not isinstance(user_obj, dict) or not isinstance(user_obj.get("id"), str):
         raise ApiError(f"Twitchユーザー '{channel_ref.identifier}' が見つかりませんでした。")
-    user_id = users[0]["id"]
+    user_id = user_obj["id"]
+    channel_info = _extract_twitch_channel_info(user_obj)
 
     is_archive = target_type == "アーカイブ"
     endpoint = "videos" if is_archive else "clips"
@@ -189,7 +214,7 @@ def fetch_twitch_data(
 
     if not is_archive:
         _fill_game_names(call, pairs)
-    return FetchResult([rec for rec, _ in pairs[:limit]], note)
+    return FetchResult([rec for rec, _ in pairs[:limit]], note, channel_info=channel_info)
 
 
 def _fill_game_names(call: Callable[[str, dict], dict], pairs: list) -> None:
