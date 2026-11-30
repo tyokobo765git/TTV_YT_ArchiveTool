@@ -79,12 +79,13 @@ def _extract_youtube_channel_info(ch_item: dict) -> dict:
     if banner_url and "=" not in banner_url.split("/")[-1]:
         banner_url = f"{banner_url}=w1920"
 
+    yt_base = "https://www." + "youtube.com"
     if custom_url.startswith("@"):
-        channel_url = f"https://{'://youtube.com'}/{custom_url}"
+        channel_url = f"{yt_base}/{custom_url}"
     elif _CHANNEL_ID.fullmatch(cid):
-        channel_url = f"https://{'://youtube.com'}/channel/{cid}"
+        channel_url = f"{yt_base}/channel/{cid}"
     else:
-        channel_url = f"https://{'://youtube.com'}"
+        channel_url = yt_base
 
     return {
         "platform": "YouTube",
@@ -125,7 +126,7 @@ def _is_short(detail: dict) -> bool:
 
 def _record(vid: str, detail: dict, fallback_date: str = "") -> dict:
     snippet = detail.get("snippet") or {}
-    yt_base = "https://" + "://youtube.com"
+    yt_base = "https://www." + "youtube.com"
     link = f"{yt_base}/shorts/{vid}" if _is_short(detail) else f"{yt_base}/watch?v={vid}"
     return {
         "配信日": format_date(snippet.get("publishedAt") or fallback_date),

@@ -220,10 +220,6 @@ div.stButton > button[kind="secondary"]:hover {{
     opacity: 0.92;
     border-color: {active_color};
 }}
-div.stButton > button[kind="secondary"]:hover {{
-    opacity: 0.92;
-    border-color: {active_color};
-}}
 .st-key-btn_twitch button[kind="secondary"]:hover {{
     border-color: #9146FF !important;
 }}
@@ -298,8 +294,8 @@ button[data-testid="stNumberInputStepDown"] {{
     height: 62px;
     border-radius: 50%;
     object-fit: cover;
-    border: 3px solid #FFFFFF;
-    margin-top: -36px;
+    border: 2px solid rgba(128, 128, 128, 0.25);
+    margin-top: 0;
     background-color: #F0F2F6;
     flex-shrink: 0;
 }}
@@ -341,7 +337,7 @@ button[data-testid="stNumberInputStepDown"] {{
         color: #F0F2F6;
     }}
     .channel-avatar {{
-        border-color: #1E1E24;
+        border-color: rgba(255, 255, 255, 0.2);
         background-color: #2B2B33;
     }}
     .channel-name {{
@@ -353,59 +349,6 @@ button[data-testid="stNumberInputStepDown"] {{
     .channel-desc {{
         color: #C2C8D0;
     }}
-}}
-.channel-banner {{
-    height: 115px;
-    width: 100%;
-    background-size: cover;
-    background-position: center;
-    background-color: {active_color};
-    opacity: 0.92;
-}}
-.channel-body {{
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 12px 18px 14px 18px;
-}}
-.channel-avatar {{
-    width: 62px;
-    height: 62px;
-    border-radius: 50%;
-    object-fit: cover;
-    border: 2px solid rgba(128, 128, 128, 0.25);
-    margin-top: 0;
-    background-color: #F0F2F6;
-    flex-shrink: 0;
-}}
-.channel-meta {{
-    min-width: 0;
-    flex: 1;
-}}
-.channel-name {{
-    font-size: 1.12rem;
-    font-weight: 700;
-    margin: 0;
-    line-height: 1.3;
-    text-decoration: none;
-    color: var(--text-color);
-}}
-.channel-name:hover {{
-    color: {active_color};
-    text-decoration: underline;
-}}
-.channel-handle {{
-    font-size: 0.84rem;
-    opacity: 0.72;
-    margin-left: 6px;
-}}
-.channel-desc {{
-    font-size: 0.84rem;
-    opacity: 0.8;
-    margin: 4px 0 0 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }}
 
 /* スマホ画面（768px以下）での最適化 */
@@ -852,46 +795,6 @@ def render_channel_card(ch_info: dict) -> None:
         f'{handle_html}</div>{desc_html}</div></div></div>'
     )
     st.markdown(card_html, unsafe_allow_html=True)
-
-
-
-def sync_banner_fade_and_scroll(should_scroll: bool) -> None:
-    '''横線（result-divider-anchor）の位置を計測して背景バナーのフェード境界を更新し、必要ならスクロールする。'''
-    scroll_js = """
-        const anchor = doc.getElementById("result-preview-anchor");
-        if (anchor) {
-            anchor.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-    """ if should_scroll else ""
-    script = f"""
-    <script>
-    (function() {{
-        const doc = window.parent ? window.parent.document : document;
-        const win = window.parent || window;
-        function updateFade() {{
-            const app = doc.querySelector(".stApp");
-            const marker = doc.getElementById("result-divider-anchor");
-            if (app && marker) {{
-                const rect = marker.getBoundingClientRect();
-                const topPx = Math.max(0, Math.round(rect.top - 140));
-                const bottomPx = Math.max(topPx + 60, Math.round(rect.top + 40));
-                app.style.setProperty("--banner-fade-top", topPx + "px");
-                app.style.setProperty("--banner-fade-bottom", bottomPx + "px");
-            }}
-        }}
-        updateFade();
-        win.addEventListener("scroll", updateFade, {{ passive: true }});
-        win.addEventListener("resize", updateFade, {{ passive: true }});
-        setTimeout(updateFade, 200);
-        {scroll_js}
-    }})();
-    </script>
-    """
-    try:
-        st.html(script, unsafe_allow_javascript=True)
-    except TypeError:
-        import streamlit.components.v1 as components
-        components.html(script, height=0)
 
 def scroll_to_result_anchor() -> None:
     '''取得完了直後のみ、取得結果プレビュー位置まで自動スクロールする。'''
