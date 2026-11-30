@@ -162,7 +162,7 @@ def fetch_twitch_data(
         ch_info = None
         first_item = next(iter(raw_items), None)
         if isinstance(first_item, dict) and isinstance(first_item.get("user_id"), str):
-            u_list = call("users", {"id": first_item["user_id"]}).get("data") or []
+            u_list = call("users", {"id": first_item.get("user_id")}).get("data") or []
             u_obj = next(iter(u_list), None)
             if isinstance(u_obj, dict):
                 ch_info = _extract_twitch_channel_info(u_obj)
@@ -173,7 +173,7 @@ def fetch_twitch_data(
     user_obj = next(iter(users), None)
     if not isinstance(user_obj, dict) or not isinstance(user_obj.get("id"), str):
         raise ApiError(f"Twitchユーザー '{channel_ref.identifier}' が見つかりませんでした。")
-    user_id = user_obj["id"]
+    user_id = user_obj.get("id")
     channel_info = _extract_twitch_channel_info(user_obj)
 
     is_archive = target_type == "アーカイブ"
