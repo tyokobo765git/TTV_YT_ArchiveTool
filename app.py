@@ -221,11 +221,9 @@ div.stButton > button[kind="secondary"]:hover {{
     border-color: {active_color};
 }}
 
-/* プラットフォーム切り替えボタン内のSVGアイコン配置（対象2ボタンのみ限定） */
+/* プラットフォーム切り替えボタン内のSVGアイコン配置（pタグ1箇所のみに限定） */
 .st-key-btn_twitch button p::before,
-.st-key-btn_twitch button span::before,
-.st-key-btn_youtube button p::before,
-.st-key-btn_youtube button span::before {{
+.st-key-btn_youtube button p::before {{
     content: "";
     display: inline-block;
     width: 1.15em;
@@ -236,26 +234,11 @@ div.stButton > button[kind="secondary"]:hover {{
     background-repeat: no-repeat;
     background-position: center;
 }}
-.st-key-btn_twitch button p::before,
-.st-key-btn_twitch button span::before {{
+.st-key-btn_twitch button p::before {{
     background-image: url("{_TW_SVG_URI}");
 }}
-.st-key-btn_youtube button p::before,
-.st-key-btn_youtube button span::before {{
+.st-key-btn_youtube button p::before {{
     background-image: url("{_YT_SVG_URI}");
-}}
-div[data-testid="stHorizontalBlock"]:first-of-type div[data-testid="stColumn"]:nth-of-type(2) button::before,
-div[data-testid="stHorizontalBlock"]:first-of-type div[data-testid="column"]:nth-of-type(2) button::before {{
-    content: "";
-    display: inline-block;
-    width: 1.2em;
-    height: 1.2em;
-    margin-right: 0.5em;
-    background-size: contain;
-    background-repeat: no-repeat;
-    background-position: center;
-    background-image: url("{_YT_SVG_URI}");
-    flex-shrink: 0;
 }}
 
 /* 数値入力の +- ステッパーボタンを非表示にする */
