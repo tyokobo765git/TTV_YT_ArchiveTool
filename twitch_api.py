@@ -70,7 +70,7 @@ def _extract_twitch_channel_info(user: dict) -> dict:
     """Twitch users レスポンスから表示用のチャンネル情報を安全に抽出する。"""
     login = str(user.get("login") or "").strip().lower()
     display_name = str(user.get("display_name") or login or "Twitch Channel").strip()
-    description = str(user.get("description") or "").strip()
+    description = " ".join(str(user.get("description") or "").split())
     avatar_url = sanitize_image_url(user.get("profile_image_url"))
     banner_url = sanitize_image_url(user.get("offline_image_url"))
     channel_url = f"https://{'www.twitch.tv'}/{login}" if login else f"https://{'www.twitch.tv'}"

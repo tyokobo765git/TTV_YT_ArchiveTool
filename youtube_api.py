@@ -63,7 +63,7 @@ def _extract_youtube_channel_info(ch_item: dict) -> dict:
 
     title = str(snippet.get("title") or "YouTube Channel").strip()
     custom_url = str(snippet.get("customUrl") or "").strip()
-    description = str(snippet.get("description") or "").strip()
+    description = " ".join(str(snippet.get("description") or "").split())
 
     raw_avatar = (
         (thumbs.get("high") or {}).get("url")

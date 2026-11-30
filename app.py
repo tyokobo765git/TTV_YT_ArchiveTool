@@ -267,16 +267,92 @@ button[data-testid="stNumberInputStepDown"] {{
     margin-bottom: 6px;
 }}
 
-/* チャンネルプロフィールカード（結果プレビュー直下） */
+/* チャンネルプロフィールカード（ブラウザの Light / Dark / System テーマに自動追従） */
 .channel-card {{
     position: relative;
     border-radius: 12px;
     overflow: hidden;
-    border: 1px solid rgba(128, 128, 128, 0.25);
-    background-color: var(--secondary-background-color);
+    border: 1px solid rgba(128, 128, 128, 0.28);
+    background-color: #FFFFFF;
+    color: #1F2328;
     margin-top: 8px;
     margin-bottom: 16px;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.10);
+}}
+.channel-banner {{
+    height: 115px;
+    width: 100%;
+    background-size: cover;
+    background-position: center;
+    background-color: {active_color};
+}}
+.channel-body {{
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 18px 14px 18px;
+    background-color: #FFFFFF;
+}}
+.channel-avatar {{
+    width: 62px;
+    height: 62px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 3px solid #FFFFFF;
+    margin-top: -36px;
+    background-color: #F0F2F6;
+    flex-shrink: 0;
+}}
+.channel-meta {{
+    min-width: 0;
+    flex: 1;
+}}
+.channel-name {{
+    font-size: 1.12rem;
+    font-weight: 700;
+    margin: 0;
+    line-height: 1.3;
+    text-decoration: none;
+    color: #1F2328 !important;
+}}
+.channel-name:hover {{
+    color: {active_color} !important;
+    text-decoration: underline;
+}}
+.channel-handle {{
+    font-size: 0.84rem;
+    color: #59636E;
+    margin-left: 6px;
+}}
+.channel-desc {{
+    font-size: 0.84rem;
+    color: #424A53;
+    margin: 4px 0 0 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}}
+
+/* ブラウザ・OSがダークモード（System含む）のときの配色 */
+@media (prefers-color-scheme: dark) {{
+    .channel-card,
+    .channel-body {{
+        background-color: #1E1E24;
+        color: #F0F2F6;
+    }}
+    .channel-avatar {{
+        border-color: #1E1E24;
+        background-color: #2B2B33;
+    }}
+    .channel-name {{
+        color: #FFFFFF !important;
+    }}
+    .channel-handle {{
+        color: #A0A8B4;
+    }}
+    .channel-desc {{
+        color: #C2C8D0;
+    }}
 }}
 .channel-banner {{
     height: 115px;
@@ -755,6 +831,19 @@ def render_channel_card(ch_info: dict) -> None:
             f'<div class="channel-avatar" style="display:flex;align-items:center;justify-content:center;'
             f'font-weight:700;font-size:1.3rem;">{initial}</div>'
         )
+
+    handle_html = f'<span class="channel-handle">{handle}</span>' if handle else ""
+    desc_html = f'<p class="channel-desc">{desc}</p>' if desc else ""
+
+    card_html = (
+        f'<div class="channel-card">'
+        f'<div class="channel-banner" style="{banner_style}"></div>'
+        f'<div class="channel-body">{avatar_html}'
+        f'<div class="channel-meta"><div>'
+        f'<a class="channel-name" href="{ch_url}" target="_blank" rel="noopener noreferrer">{name}</a>'
+        f'{handle_html}</div>{desc_html}</div></div></div>'
+    )
+    st.markdown(card_html, unsafe_allow_html=True)
 
     handle_html = f'<span class="channel-handle">{handle}</span>' if handle else ""
     desc_html = f'<p class="channel-desc">{desc}</p>' if desc else ""
