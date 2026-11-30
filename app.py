@@ -373,9 +373,9 @@ button[data-testid="stNumberInputStepDown"] {{
     height: 62px;
     border-radius: 50%;
     object-fit: cover;
-    border: 3px solid var(--background-color);
-    margin-top: -36px;
-    background-color: var(--secondary-background-color);
+    border: 2px solid rgba(128, 128, 128, 0.25);
+    margin-top: 0;
+    background-color: #F0F2F6;
     flex-shrink: 0;
 }}
 .channel-meta {{
@@ -424,7 +424,7 @@ button[data-testid="stNumberInputStepDown"] {{
     .channel-avatar {{
         width: 52px;
         height: 52px;
-        margin-top: -28px;
+        margin-top: 0;
     }}
 }}
 </style>
