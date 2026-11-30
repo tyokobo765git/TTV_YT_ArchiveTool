@@ -150,7 +150,7 @@ def render_login(provider: str, label: str, missing_msg: str) -> None:
     safe_label = html.escape(label)
     st.markdown(
         f"""
-        <a href="{safe_url}" target="_self" style="
+        <a href="{safe_url}" target="_top" style="
             display: inline-block;
             padding: 0.55em 1.2em;
             background-color: #ffffff;

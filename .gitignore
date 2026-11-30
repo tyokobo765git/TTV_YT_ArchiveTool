@@ -227,3 +227,6 @@ memo.txt
 
 #claudeコード元
 app_claude.py
+
+#claudeフォルダを除外
+.claude/
