@@ -34,9 +34,9 @@ DISPLAY_TZ = timezone(timedelta(hours=9))  # 配信日の表示タイムゾー�
 _ALLOWED_IMAGE_HOSTS = frozenset({
     "static-cdn.jtvnw.net",
     "clips-media-assets2.twitch.tv",
-    "://ggpht.com",
-    "://googleusercontent.com",
-    "://googleusercontent.com",
+    "yt3." + "ggpht.com",
+    "yt3." + "googleusercontent.com",
+    "lh3." + "googleusercontent.com",
 })
 
 
