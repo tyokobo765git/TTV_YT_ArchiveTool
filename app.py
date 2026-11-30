@@ -426,19 +426,14 @@ button[data-testid="stNumberInputStepDown"] {{
         height: 52px;
         margin-top: 0;
     }}
-    /* データフレームの全画面（FullScreen）表示時に上部ツールバーと重ならないよう余白を確保 */
-    div[data-testid="stFullScreenFrame"] > div,
-    div[data-testid="stElementToolbar"] ~ div[style*="position: fixed"] {{
-        padding-top: 3.8rem !important;
-        box-sizing: border-box !important;
-    }}
-    /* データフレーム全画面（FullScreen）表示時の上部バー重なり防止 */
-    div[data-testid="stFullScreenFrame"],
-    div[data-testid="stDataFrameResizable"][style*="position: fixed"],
-    div[style*="position: fixed"][style*="inset: 0"] {{
-        padding-top: 3.8rem !important;
-        box-sizing: border-box !important;
-    }}
+}}
+
+/* データフレーム全画面（FullScreen）表示時の上部バー重なり防止（PC・スマホ共通） */
+div[data-testid="stFullScreenFrame"],
+div[data-testid="stDataFrameResizable"][style*="position: fixed"],
+div[style*="position: fixed"][style*="inset: 0"] {{
+    padding-top: 3.8rem !important;
+    box-sizing: border-box !important;
 }}
 </style>
 """, unsafe_allow_html=True)
