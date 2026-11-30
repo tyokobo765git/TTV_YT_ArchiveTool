@@ -230,3 +230,4 @@ app_claude.py
 
 #claudeフォルダを除外
 .claude/
+CLAUDE.md
