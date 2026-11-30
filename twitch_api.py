@@ -225,8 +225,10 @@ def _fill_game_names(call: Callable[[str, dict], dict], pairs: list) -> None:
         for i in range(0, len(ids), 100):
             body = call("games", {"id": ids[i:i + 100]})
             for g in body.get("data") or []:
-                if isinstance(g.get("id"), str) and isinstance(g.get("name"), str):
-                    names[g["id"]] = g["name"]
+                gid_val = g.get("id")
+                gname_val = g.get("name")
+                if isinstance(gid_val, str) and isinstance(gname_val, str):
+                    names[gid_val] = gname_val
     except ApiError:
         pass
     for rec, gid in pairs:
