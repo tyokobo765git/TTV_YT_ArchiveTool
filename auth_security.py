@@ -183,6 +183,8 @@ class TokenSet:
 # 2. state（署名付き + 単回使用ストア）と PKCE
 # ==========================================================
 STATE_TTL_SECONDS = 600
+HANDOFF_TTL_SECONDS = 60      # 新規タブ -> 元タブへのトークン引き渡しの有効期限
+HANDOFF_MAX_ITEMS = 1000
 _GENERIC_STATE_MSG = "認証セッションが無効または期限切れです。もう一度ログインしてください。"
 
 
@@ -242,6 +244,9 @@ class _PendingStore:
 
 
 _PENDING = _PendingStore()
+# 新規タブで取得した TokenSet を元タブへ渡すための単回使用ストア（nonce キー・TTL 60 秒・pop で即削除）。
+# put されるのは「有効な state + 正規のトークン交換が成功した」場合のみなので、件数は _PENDING により間接的に抑えられる。
+_HANDOFF = _PendingStore(ttl=HANDOFF_TTL_SECONDS, max_items=HANDOFF_MAX_ITEMS)
 
 
 def _encode_state(provider: str, nonce: str, binding: str) -> str:
@@ -291,14 +296,14 @@ def _pkce_challenge(verifier: str) -> str:
 # ==========================================================
 # 3. 認可フロー（共通）
 # ==========================================================
-def begin_authorization(
+def _begin_authorization(
     provider: str,
     creds: OAuthCredentials,
     *,
     scopes: Optional[tuple] = None,
     binding: str = "",
-) -> str:
-    """認可 URL を生成する。
+) -> tuple:
+    """認可 URL と、その state に含まれる nonce を返す。nonce は URL 以外では元タブのセッションにのみ保持する。
 
     binding: ブラウザ固有の値（Cookie 由来のランダム値など）。渡すとログイン CSRF
              （攻撃者が自分の認可結果を被害者に踏ませる攻撃）まで防げる。
@@ -320,7 +325,23 @@ def begin_authorization(
         params["code_challenge"] = _pkce_challenge(verifier)
         params["code_challenge_method"] = "S256"
     _PENDING.put(nonce, pending)
-    return f"{cfg.authorize_url}?{urllib.parse.urlencode(params, quote_via=urllib.parse.quote)}"
+    url = f"{cfg.authorize_url}?{urllib.parse.urlencode(params, quote_via=urllib.parse.quote)}"
+    return url, nonce
+
+
+def begin_authorization(
+    provider: str,
+    creds: OAuthCredentials,
+    *,
+    scopes: Optional[tuple] = None,
+    binding: str = "",
+) -> str:
+    """認可 URL を生成する（従来互換のシグネチャ）。
+
+    binding: ブラウザ固有の値。ただし「新規タブ + 引き渡し」方式では新規タブが別セッションになるため、
+             session_state 由来の値は渡さないこと（渡すとコールバック側で必ず不一致になる）。
+    """
+    return _begin_authorization(provider, creds, scopes=scopes, binding=binding)[0]
 
 #各apiの更新に合せてcached_auth_urlを読み込むため
 def get_browser_binding(*, secure: bool = False) -> str:
@@ -333,6 +354,16 @@ def get_browser_binding(*, secure: bool = False) -> str:
     st.session_state[key] = val
     return ""
 
+def _cache_keys(provider: str) -> tuple:
+    return f"_cached_oauth_url_{provider}", f"_cached_oauth_nonce_{provider}"
+
+
+def discard_cached_auth(provider: str) -> None:
+    """キャッシュ済みの認可URLと nonce を破棄する。次回表示時に新しい state / nonce が発行される。"""
+    for key in _cache_keys(provider):
+        st.session_state.pop(key, None)
+
+
 def cached_auth_url(
     provider: str,
     creds: OAuthCredentials,
@@ -340,13 +371,14 @@ def cached_auth_url(
     scopes: Optional[tuple] = None,
     binding: str = "",
 ) -> str:
-    """再実行（rerun）のたびに新しいstateが発行されるのを防ぐため、認可URLをセッションに保持する"""
-    cache_key = f"_cached_oauth_url_{provider}"
-    cached = st.session_state.get(cache_key)
-    if isinstance(cached, str) and cached:
+    """再実行（rerun）のたびに新しいstateが発行されるのを防ぐため、認可URLと nonce をセッションに保持する"""
+    url_key, nonce_key = _cache_keys(provider)
+    cached, nonce = st.session_state.get(url_key), st.session_state.get(nonce_key)
+    if isinstance(cached, str) and cached and isinstance(nonce, str) and nonce:
         return cached
-    url = begin_authorization(provider, creds, scopes=scopes, binding=binding)
-    st.session_state[cache_key] = url
+    url, nonce = _begin_authorization(provider, creds, scopes=scopes, binding=binding)
+    st.session_state[url_key] = url
+    st.session_state[nonce_key] = nonce
     return url
 
 
@@ -526,6 +558,60 @@ def handle_oauth_callback(
     return tokens
 
 
+def handle_oauth_callback_handoff(
+    credentials: Mapping[str, OAuthCredentials], *, binding: str = ""
+) -> Optional[str]:
+    """【新規タブ側】コールバックを処理し、取得した TokenSet を元タブへ引き渡す。
+
+    - コールバックでなければ None。成功時は provider 名を返す。失敗時は AuthError 系を送出する。
+    - TokenSet はこのタブの session_state には保存しない（トークンの置き場所を元タブに一本化する）。
+    - code は最初に URL から除去する（再実行・リロードでの再利用防止）。
+    """
+    qp = st.query_params.to_dict()
+    if not any(k in qp for k in ("code", "error")):
+        return None
+    for key in _CALLBACK_PARAMS:
+        st.query_params.pop(key, None)
+
+    provider, nonce = _decode_state(qp.get("state"), binding)
+    creds = credentials.get(provider)
+    if creds is None:
+        raise OAuthStateError(_GENERIC_STATE_MSG)
+    tokens = complete_authorization(provider, creds, qp, binding=binding)
+    _HANDOFF.put(nonce, {"tokens": tokens})
+    return provider
+
+
+def has_pending_handoff(provider: str) -> bool:
+    """【元タブ側】このセッションが引き渡し待ちの認可フロー(nonce)を持っているか。"""
+    _, nonce_key = _cache_keys(provider)
+    nonce = st.session_state.get(nonce_key)
+    return isinstance(nonce, str) and bool(nonce)
+
+
+def claim_handed_off_tokens(provider: str) -> Optional[TokenSet]:
+    """【元タブ側】新規タブが引き渡した TokenSet があれば回収して自セッションに保存する。
+
+    回収は単回使用（pop）。成功時は認可URLキャッシュも破棄し、再ログイン時に新しい state/nonce を発行させる。
+    """
+    if provider not in PROVIDERS:
+        return None
+    _, nonce_key = _cache_keys(provider)
+    nonce = st.session_state.get(nonce_key)
+    if not isinstance(nonce, str) or not nonce:
+        return None
+    item = _HANDOFF.pop(nonce)
+    if item is None:
+        return None
+    tokens = item.get("tokens")
+    if not isinstance(tokens, TokenSet) or tokens.provider != provider:
+        logger.warning("引き渡しデータの検証に失敗（provider 不一致または型不正）")
+        return None
+    store_tokens(tokens)
+    discard_cached_auth(provider)
+    return tokens
+
+
 def get_valid_access_token(provider: str, creds: OAuthCredentials) -> str:
     """有効なアクセストークンを返す。期限切れなら自動リフレッシュ。
 
@@ -672,7 +758,8 @@ __all__ = [
     "AuthError", "OAuthStateError", "OAuthProviderError", "TemporaryAuthError", "ReauthenticationRequired",
     "SecretStr", "OAuthCredentials", "TokenSet", "ChannelRef", "TWITCH", "GOOGLE",
     "get_secret", "install_log_redaction", "begin_authorization", "cached_auth_url", "get_browser_binding",
-    "complete_authorization", "refresh_tokens", "validate_twitch_token", "handle_oauth_callback",
+    "complete_authorization", "refresh_tokens", "discard_cached_auth", "handle_oauth_callback_handoff",
+    "has_pending_handoff", "claim_handed_off_tokens", "validate_twitch_token", "handle_oauth_callback",
     "get_valid_access_token", "logout", "store_tokens", "load_tokens", "clear_tokens",
     "parse_channel_url", "validate_channel_url",
 ]

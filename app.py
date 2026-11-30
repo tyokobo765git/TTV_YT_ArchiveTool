@@ -21,11 +21,13 @@ from auth_security import (
     OAuthCredentials,
     SecretStr,
     cached_auth_url,
+    claim_handed_off_tokens,
     clear_tokens,
-    get_browser_binding,
+    discard_cached_auth,
     get_secret,
     get_valid_access_token,
-    handle_oauth_callback,
+    handle_oauth_callback_handoff,
+    has_pending_handoff,
     install_log_redaction,
     load_tokens,
     logout,
@@ -68,26 +70,57 @@ def build_oauth_credentials() -> tuple[dict, str]:
 
 oauth_creds, oauth_config_error = build_oauth_credentials()
 
-# ブラウザ紐づけ値（ログインCSRF対策）。OAuthが有効なときだけ用意する。
+# 新規タブ方式では、コールバックを受ける新規タブが「別の Streamlit セッション」になる。
+# session_state 由来の binding は引き継げず、渡すと state 検証で必ず不一致になるため使用しない。
 binding = ""
-if oauth_creds:
-    secure_cookie = next(iter(oauth_creds.values())).redirect_uri.startswith("https://")
-    binding = get_browser_binding(secure=secure_cookie)
 
-# 3. OAuthコールバック（?code=...&state=...）の処理
+
+def close_this_tab() -> None:
+    """新規タブ自身を閉じる試行。ブラウザが許可しない場合は何も起きない（案内文で補う）。
+
+    Community Cloud ではアプリ自体が iframe 内なので top も閉じる対象にする。
+    """
+    script = (
+        "<script>(function(){"
+        "try{window.top.close();}catch(e){}"
+        "try{window.close();}catch(e){}"
+        "})();</script>"
+    )
+    try:
+        st.html(script, unsafe_allow_javascript=True)  # 新しい Streamlit
+    except TypeError:
+        import streamlit.components.v1 as components  # 旧バージョン向けフォールバック
+        components.html(script, height=0)
+
+
+# 3. OAuthコールバック（?code=...&state=...）の処理 = 認可後に戻ってきた「新規タブ」側
+callback_provider = None
+callback_error = ""
 try:
-    new_tokens = handle_oauth_callback(oauth_creds, binding=binding)
-    if new_tokens is not None:
-        st.toast(f"{new_tokens.provider.capitalize()} のOAuth認証が完了しました。")
+    callback_provider = handle_oauth_callback_handoff(oauth_creds, binding=binding)
 except AuthError as e:
-    st.error(f"認証エラー: {e}")
+    callback_error = f"認証エラー: {e}"
 except RuntimeError as e:
     logger.error("OAuth設定エラー: %s", type(e).__name__)
-    st.error("サーバーの認証設定に問題があります。管理者にご連絡ください。")
+    callback_error = "サーバーの認証設定に問題があります。管理者にご連絡ください。"
+
+if callback_error:
+    st.error(callback_error)
+    st.info("このタブを閉じ、元の画面で「ログインリンクを更新」を押してからやり直してください。")
+    st.stop()
+if callback_provider is not None:
+    st.success("認証が完了しました。自動的に閉じない場合はこのタブを閉じて元の画面にお戻りください。")
+    close_this_tab()
+    st.stop()  # 新規タブ側ではここで描画を止める（トークンは元タブが回収する）
 
 # 4. セッション状態の初期化
 st.session_state.setdefault("platform", "Twitch")
 st.session_state.setdefault("last_fetch_time", 0.0)
+
+# 元タブ: 新規タブから引き渡されたトークンを回収した直後の通知
+claimed_provider = st.session_state.pop("_oauth_just_claimed", None)
+if claimed_provider in ("twitch", "google"):
+    st.toast(f"{claimed_provider.capitalize()} のOAuth認証が完了しました。")
 
 # 家電スイッチ風ボタンのカスタムCSS
 st.markdown("""
@@ -134,7 +167,7 @@ if oauth_config_error:
 
 
 def render_login(provider: str, label: str, missing_msg: str) -> None:
-    """同じタブ（target="_self"）で遷移するログインボタンを表示する"""
+    """新規タブ（target="_blank"）で認可画面を開くログインリンクを表示する"""
     creds = oauth_creds.get(provider)
     if creds is None:
         st.warning(missing_msg)
@@ -150,7 +183,7 @@ def render_login(provider: str, label: str, missing_msg: str) -> None:
     safe_label = html.escape(label)
     st.markdown(
         f"""
-        <a href="{safe_url}" target="_top" style="
+        <a href="{safe_url}" target="_blank" rel="noopener noreferrer" style="
             display: inline-block;
             padding: 0.55em 1.2em;
             background-color: #ffffff;
@@ -168,6 +201,19 @@ def render_login(provider: str, label: str, missing_msg: str) -> None:
         """,
         unsafe_allow_html=True,
     )
+    st.caption("別のタブで認証を完了すると、この画面が自動的にログイン済み表示に切り替わります。")
+    if st.button("ログインリンクを更新", key=f"btn_refresh_login_{provider}"):
+        discard_cached_auth(provider)  # 新しい state / nonce を発行させる
+        st.rerun()
+
+
+@st.fragment(run_every=2)
+def poll_oauth_handoff() -> None:
+    """元タブ: 2秒ごとに「引き渡しストア」だけを軽量に確認し、回収できたらアプリ全体を再実行する。"""
+    for p in oauth_creds:
+        if load_tokens(p) is None and claim_handed_off_tokens(p) is not None:
+            st.session_state["_oauth_just_claimed"] = p
+            st.rerun()  # 既定の scope="app" でアプリ全体を再実行 -> ログイン済み表示へ
 
 
 def client_key() -> str:
@@ -226,6 +272,11 @@ else:
             "Googleアカウントでログイン",
             "Google OAuthを利用するには、サーバー側のSecretsにGoogleキーを設定してください。",
         )
+
+# どちらかのプロバイダで「認可リンクを発行済み かつ 未ログイン」の間だけポーリングする。
+# 表示中のプラットフォームと無関係に確認するので、待機中にタブを切り替えても取りこぼさない。
+if any(load_tokens(p) is None and has_pending_handoff(p) for p in oauth_creds):
+    poll_oauth_handoff()
 
 st.divider()
 
