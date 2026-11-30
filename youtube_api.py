@@ -21,7 +21,7 @@ from api_common import (
 )
 from auth_security import ChannelRef
 
-BASE = "https://" + "://googleapis.com"
+BASE = "https://www." + "googleapis.com" + "/youtube/v3"
 MAX_SCAN_ITEMS = 10000  # 絞り込みのために走査する最大アイテム数（クォータ保護）
 
 # YouTube Shorts は現在最大約3分。API に「ショートか」を示す項目は無いため、長さによる推定。
