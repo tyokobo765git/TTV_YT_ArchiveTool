@@ -845,27 +845,6 @@ def render_channel_card(ch_info: dict) -> None:
     )
     st.markdown(card_html, unsafe_allow_html=True)
 
-    handle_html = f'<span class="channel-handle">{handle}</span>' if handle else ""
-    desc_html = f'<p class="channel-desc">{desc}</p>' if desc else ""
-
-    st.markdown(
-        f"""
-        <div class="channel-card">
-            <div class="channel-banner" style="{banner_style}"></div>
-            <div class="channel-body">
-                {avatar_html}
-                <div class="channel-meta">
-                    <div>
-                        <a class="channel-name" href="{ch_url}" target="_blank" rel="noopener noreferrer">{name}</a>
-                        {handle_html}
-                    </div>
-                    {desc_html}
-                </div>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
 
 
 def scroll_to_result_anchor() -> None:
