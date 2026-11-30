@@ -42,7 +42,7 @@ from youtube_api import fetch_youtube_data
 logger = logging.getLogger("app")
 
 # 1. ページ設定とログマスキング（install_log_redaction は冪等）
-st.set_page_config(page_title="配信アーカイブ・クリップ取得ツール", layout="centered")
+st.set_page_config(page_title="配信データ取得ツール", layout="wide")
 install_log_redaction()
 
 
@@ -168,7 +168,7 @@ st.markdown(f"""
 .block-container {{
     padding-top: 4.2rem;
     padding-bottom: 3rem;
-    max-width: 780px;
+    max-width: 1200px;
     position: relative;
     z-index: 1;
 }}
@@ -923,11 +923,19 @@ if result:
         if not result["demo"]:
             st.success(f"{result['platform']}から **{len(records)} 件** のデータを取得しました。")
         df = pd.DataFrame(records)[RECORD_COLUMNS]
+
+        # 画面プレビュー用は複数カテゴリを「、」区切りで見やすく表示（CSV/シート用はセル内改行のまま維持）
+        display_df = df.copy()
+        display_df["カテゴリ"] = display_df["カテゴリ"].astype(str).str.replace("\n", "、", regex=False)
+
         st.dataframe(
-            df,
+            display_df,
             column_config={
-                "カテゴリ": st.column_config.TextColumn("カテゴリ", width="small"),
-                "URL": st.column_config.LinkColumn("動画URL"),
+                "配信日": st.column_config.TextColumn("配信日", width="small"),
+                "タイトル": st.column_config.TextColumn("タイトル", width="large"),
+                "カテゴリ": st.column_config.TextColumn("カテゴリ", width="medium"),
+                "URL": st.column_config.LinkColumn("動画URL", width="medium"),
+                "プラットフォーム": st.column_config.TextColumn("プラットフォーム", width="small"),
             },
             use_container_width=True,
             hide_index=True,
