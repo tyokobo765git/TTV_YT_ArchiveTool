@@ -19,8 +19,8 @@ from api_common import (
 )
 from auth_security import ChannelRef
 
-TOKEN_URL = "https://twitch.tv"
-HELIX = "https://twitch.tv"
+TOKEN_URL = "https://" + "id.twitch.tv/oauth2/token"
+HELIX = "https://" + "api.twitch.tv/helix"
 
 _VIDEO_ID = re.compile(r"[0-9]{1,20}")
 _CLIP_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -73,7 +73,7 @@ def _extract_twitch_channel_info(user: dict) -> dict:
     description = str(user.get("description") or "").strip()
     avatar_url = sanitize_image_url(user.get("profile_image_url"))
     banner_url = sanitize_image_url(user.get("offline_image_url"))
-    channel_url = f"https://twitch.tv{login}" if login else "https://twitch.tv"
+    channel_url = f"https://{'www.twitch.tv'}/{login}" if login else f"https://{'www.twitch.tv'}"
     return {
         "platform": "Twitch",
         "name": display_name,
@@ -93,7 +93,7 @@ def _video_record(item: dict) -> Optional[dict]:
         "配信日": format_date(item.get("created_at")),
         "タイトル": str(item.get("title") or "無題"),
         "カテゴリ": "アーカイブ配信",
-        "URL": f"https://twitch.tvvideos/{vid}",  # API の url は信用せず ID から再構築
+        "URL": f"https://{'www.twitch.tv'}/videos/{vid}",  # API の url は信用せず ID から再構築
         "プラットフォーム": "Twitch",
     }
 
@@ -106,7 +106,7 @@ def _clip_record(item: dict) -> Optional[dict]:
         "配信日": format_date(item.get("created_at")),
         "タイトル": str(item.get("title") or "無題"),
         "カテゴリ": "-",  # 取得後にゲーム名へ置換
-        "URL": f"https://twitch.tv{cid}",
+        "URL": f"https://{'clips.twitch.tv'}/{cid}",
         "プラットフォーム": "Twitch",
     }
 

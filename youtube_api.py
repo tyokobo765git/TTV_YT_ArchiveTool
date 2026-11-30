@@ -21,7 +21,7 @@ from api_common import (
 )
 from auth_security import ChannelRef
 
-BASE = "https://googleapis.com"
+BASE = "https://" + "://googleapis.com"
 MAX_SCAN_ITEMS = 10000  # 絞り込みのために走査する最大アイテム数（クォータ保護）
 
 # YouTube Shorts は現在最大約3分。API に「ショートか」を示す項目は無いため、長さによる推定。
@@ -80,11 +80,11 @@ def _extract_youtube_channel_info(ch_item: dict) -> dict:
         banner_url = f"{banner_url}=w1920"
 
     if custom_url.startswith("@"):
-        channel_url = f"https://youtube.com{custom_url}"
+        channel_url = f"https://{'://youtube.com'}/{custom_url}"
     elif _CHANNEL_ID.fullmatch(cid):
-        channel_url = f"https://youtube.comchannel/{cid}"
+        channel_url = f"https://{'://youtube.com'}/channel/{cid}"
     else:
-        channel_url = "https://youtube.com"
+        channel_url = f"https://{'://youtube.com'}"
 
     return {
         "platform": "YouTube",
@@ -125,7 +125,8 @@ def _is_short(detail: dict) -> bool:
 
 def _record(vid: str, detail: dict, fallback_date: str = "") -> dict:
     snippet = detail.get("snippet") or {}
-    link = f"https://youtube.comshorts/{vid}" if _is_short(detail) else f"https://youtube.comwatch?v={vid}"
+    yt_base = "https://" + "://youtube.com"
+    link = f"{yt_base}/shorts/{vid}" if _is_short(detail) else f"{yt_base}/watch?v={vid}"
     return {
         "配信日": format_date(snippet.get("publishedAt") or fallback_date),
         "タイトル": str(snippet.get("title") or "無題"),
