@@ -165,7 +165,7 @@ st.markdown(f"""
 {_bg_banner_css}
 
 .block-container {{
-    padding-top: 2.2rem;
+    padding-top: 4.2rem;
     padding-bottom: 3rem;
     max-width: 780px;
     position: relative;
@@ -182,7 +182,7 @@ st.markdown(f"""
     font-size: 1.65rem;
     font-weight: 700;
     margin: 0;
-    line-height: 1.3;
+    line-height: 1.35;
     letter-spacing: -0.01em;
 }}
 .app-subtitle {{
@@ -220,24 +220,32 @@ div.stButton > button[kind="secondary"]:hover {{
     border-color: {active_color};
 }}
 
-/* プラットフォーム切り替えボタン内のSVGアイコン配置 */
-.st-key-btn_twitch button p::before,
-.st-key-btn_youtube button p::before {{
+/* プラットフォーム切り替えボタン内のSVGアイコン配置（Streamlit全バージョン対応） */
+div[data-testid="stHorizontalBlock"]:first-of-type div[data-testid="stColumn"]:nth-of-type(1) button::before,
+div[data-testid="stHorizontalBlock"]:first-of-type div[data-testid="column"]:nth-of-type(1) button::before {{
     content: "";
     display: inline-block;
     width: 1.15em;
     height: 1.15em;
-    margin-right: 0.48em;
-    vertical-align: -0.2em;
+    margin-right: 0.5em;
     background-size: contain;
     background-repeat: no-repeat;
     background-position: center;
-}}
-.st-key-btn_twitch button p::before {{
     background-image: url("{_TW_SVG_URI}");
+    flex-shrink: 0;
 }}
-.st-key-btn_youtube button p::before {{
+div[data-testid="stHorizontalBlock"]:first-of-type div[data-testid="stColumn"]:nth-of-type(2) button::before,
+div[data-testid="stHorizontalBlock"]:first-of-type div[data-testid="column"]:nth-of-type(2) button::before {{
+    content: "";
+    display: inline-block;
+    width: 1.2em;
+    height: 1.2em;
+    margin-right: 0.5em;
+    background-size: contain;
+    background-repeat: no-repeat;
+    background-position: center;
     background-image: url("{_YT_SVG_URI}");
+    flex-shrink: 0;
 }}
 
 /* 数値入力の +- ステッパーボタンを非表示にする */
@@ -324,7 +332,7 @@ button[data-testid="stNumberInputStepDown"] {{
 /* スマホ画面（768px以下）での最適化 */
 @media (max-width: 768px) {{
     .block-container {{
-        padding-top: 1.4rem;
+        padding-top: 3.6rem;
         padding-left: 1rem;
         padding-right: 1rem;
     }}
