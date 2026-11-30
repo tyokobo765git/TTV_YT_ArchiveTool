@@ -73,11 +73,12 @@ def _extract_youtube_channel_info(ch_item: dict) -> dict:
     )
     avatar_url = sanitize_image_url(raw_avatar)
 
-    # YouTube バナーは =w1920 などのサイズ指定パラメータを付与すると高解像度で取得できる
+    # YouTube バナーは既存のサイズ指定パラメータ(=w数字)がある場合のみ高解像度(w2120)へ差し替える
     raw_banner = str(image_cfg.get("bannerExternalUrl") or "").strip()
     banner_url = sanitize_image_url(raw_banner)
-    if banner_url and "=" not in banner_url.split("/")[-1]:
-        banner_url = f"{banner_url}=w1920"
+    if banner_url:
+        banner_url = re.sub(r"=w\d+(?=-|$)", "=w2120", banner_url)
+
 
     yt_base = "https://www." + "youtube.com"
     if custom_url.startswith("@"):
