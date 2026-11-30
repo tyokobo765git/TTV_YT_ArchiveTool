@@ -136,7 +136,7 @@ _YT_SVG_URI = (
     "%3Cpath d='M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z'/%3E%3C/svg%3E"
 )
 
-# 取得済みチャンネルのバナーがある場合はページ背景に投影する（横線より上へフェードアウト）
+# 取得済みチャンネルのバナーがある場合は、結果エリア（横線より下）の背景に薄く投影する
 _saved_result = st.session_state.get("result") or {}
 _saved_ch = _saved_result.get("channel_info") or {}
 _bg_banner_url = sanitize_image_url(_saved_ch.get("banner_url", ""))
@@ -144,33 +144,39 @@ _bg_banner_css = ""
 if _bg_banner_url:
     _safe_bg = html.escape(_bg_banner_url, quote=True)
     _bg_banner_css = f"""
-    .stApp {{
-        --banner-fade-top: 360px;
-        --banner-fade-bottom: 520px;
+    .result-section-wrapper {{
+        position: relative;
+        margin-left: calc(-50vw + 50%);
+        margin-right: calc(-50vw + 50%);
+        padding-left: calc(50vw - 50%);
+        padding-right: calc(50vw - 50%);
+        padding-top: 1.5rem;
+        padding-bottom: 3rem;
+        margin-bottom: -3rem;
     }}
-    .stApp::before {{
+    .result-section-wrapper::before {{
         content: "";
-        position: fixed;
+        position: absolute;
         inset: 0;
         background-image: url("{_safe_bg}");
         background-size: cover;
-        background-position: center;
+        background-position: center top;
         background-repeat: no-repeat;
-        opacity: 0.13;
+        opacity: 0.14;
         pointer-events: none;
         z-index: 0;
         mask-image: linear-gradient(
             to bottom,
-            rgba(0, 0, 0, 0) 0px,
-            rgba(0, 0, 0, 0) var(--banner-fade-top),
-            rgba(0, 0, 0, 1) var(--banner-fade-bottom),
+            rgba(0, 0, 0, 0) 0%,
+            rgba(0, 0, 0, 0.45) 140px,
+            rgba(0, 0, 0, 1) 280px,
             rgba(0, 0, 0, 1) 100%
         );
         -webkit-mask-image: linear-gradient(
             to bottom,
-            rgba(0, 0, 0, 0) 0px,
-            rgba(0, 0, 0, 0) var(--banner-fade-top),
-            rgba(0, 0, 0, 1) var(--banner-fade-bottom),
+            rgba(0, 0, 0, 0) 0%,
+            rgba(0, 0, 0, 0.45) 140px,
+            rgba(0, 0, 0, 1) 280px,
             rgba(0, 0, 0, 1) 100%
         );
     }}
@@ -904,8 +910,8 @@ def sync_banner_fade_and_scroll(should_scroll: bool) -> None:
 
 result = st.session_state.get("result")
 if result:
-    st.markdown('<div id="result-divider-anchor"></div>', unsafe_allow_html=True)
     st.divider()
+    st.markdown('<div class="result-section-wrapper">', unsafe_allow_html=True)
     st.markdown('<div id="result-preview-anchor"></div>', unsafe_allow_html=True)
     st.subheader("取得結果プレビュー")
 
