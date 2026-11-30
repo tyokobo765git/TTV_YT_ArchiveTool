@@ -85,15 +85,16 @@ def _extract_twitch_channel_info(user: dict) -> dict:
     }
 
 
-def _video_record(item: dict) -> Optional[dict]:
+def _video_record(item: dict, default_category: str = "アーカイブ配信") -> Optional[dict]:
     vid = item.get("id")
     if not isinstance(vid, str) or not _VIDEO_ID.fullmatch(vid):
         return None
+    base_url = "https://" + "www.twitch.tv"
     return {
         "配信日": format_date(item.get("created_at")),
         "タイトル": str(item.get("title") or "無題"),
-        "カテゴリ": "アーカイブ配信",
-        "URL": f"https://{'www.twitch.tv'}/videos/{vid}",  # API の url は信用せず ID から再構築
+        "カテゴリ": default_category,
+        "URL": f"{base_url}/videos/{vid}",
         "プラットフォーム": "Twitch",
     }
 
@@ -168,20 +169,33 @@ def fetch_twitch_data(
                 ch_info = _extract_twitch_channel_info(u_obj)
         return FetchResult(recs, channel_info=ch_info)
 
-    # --- チャンネルURL ---
+# --- チャンネルURL ---
     users = call("users", {"login": channel_ref.identifier}).get("data") or []
     user_obj = next(iter(users), None)
-    if not isinstance(user_obj, dict) or not isinstance(user_obj.get("id"), str):
+    raw_uid = user_obj.get("id") if isinstance(user_obj, dict) else None
+    if not isinstance(user_obj, dict) or not isinstance(raw_uid, str):
         raise ApiError(f"Twitchユーザー '{channel_ref.identifier}' が見つかりませんでした。")
-    user_id = user_obj.get("id")
+    user_id: str = raw_uid
     channel_info = _extract_twitch_channel_info(user_obj)
 
     is_archive = target_type == "アーカイブ"
+    fallback_category = "アーカイブ配信"
+    if is_archive:
+        try:
+            ch_list = call("channels", {"broadcaster_id": user_id}).get("data") or []
+            ch_obj = next(iter(ch_list), None)
+            if isinstance(ch_obj, dict):
+                gname = str(ch_obj.get("game_name") or "").strip()
+                if gname:
+                    fallback_category = gname
+        except ApiError:
+            pass
+
     endpoint = "videos" if is_archive else "clips"
     base = {"user_id": user_id, "type": "archive"} if is_archive else {"broadcaster_id": user_id}
-    make_record = _video_record if is_archive else _clip_record
 
     pairs: list = []           # (record, game_id)
+    raw_videos: list = []      # アーカイブ期間とクリップを照合するための生データ保持
     cursor: Optional[str] = None
     note = ""
     deadline = time.monotonic() + MAX_FETCH_SECONDS
@@ -193,10 +207,12 @@ def fetch_twitch_data(
         body = call(endpoint, params)
         items = body.get("data") or []
         for item in items:
-            rec = make_record(item)
+            rec = _video_record(item, fallback_category) if is_archive else _clip_record(item)
             if rec:
                 gid = item.get("game_id") if not is_archive else None
                 pairs.append((rec, gid if isinstance(gid, str) and _GAME_ID.fullmatch(gid) else None))
+                if is_archive:
+                    raw_videos.append((rec, item))
         if progress_callback:
             progress_callback(len(pairs))
 
@@ -212,9 +228,126 @@ def fetch_twitch_data(
             break
         time.sleep(0.2)
 
-    if not is_archive:
+    if is_archive:
+        _fill_archive_categories_from_clips(call, user_id, raw_videos[:limit])
+    else:
         _fill_game_names(call, pairs)
     return FetchResult([rec for rec, _ in pairs[:limit]], note, channel_info=channel_info)
+
+
+def _parse_twitch_duration_sec(dur: object) -> int:
+    """Twitch の duration 文字列（例: '3h24m10s'）を秒数に変換する。"""
+    if not isinstance(dur, str) or not dur:
+        return 0
+    m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", dur)
+    if not m:
+        return 0
+    h, mi, s = (int(g or 0) for g in m.groups())
+    return h * 3600 + mi * 60 + s
+
+
+def _fill_archive_categories_from_clips(
+    call: Callable[[str, dict], dict], broadcaster_id: str, video_pairs: list
+) -> None:
+    """各アーカイブの配信時間内に作成されたクリップを照合し、プレイしていた全ゲーム名を改行区切りで設定する。"""
+    if not video_pairs:
+        return
+    from datetime import datetime, timedelta, timezone
+
+    windows: list = []  # (start_ts, end_ts, record)
+    for rec, item in video_pairs:
+        created = item.get("created_at")
+        if not isinstance(created, str):
+            continue
+        try:
+            start_dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
+            if start_dt.tzinfo is None:
+                start_dt = start_dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        dur_sec = _parse_twitch_duration_sec(item.get("duration")) or 4 * 3600
+        # クリップ作成遅延を考慮し、終了時刻に+15分の余裕を持たせる
+        end_dt = start_dt + timedelta(seconds=dur_sec + 900)
+        windows.append((start_dt.timestamp(), end_dt.timestamp(), rec))
+
+    if not windows:
+        return
+
+    min_ts = min(w[0] for w in windows)
+    max_ts = max(w[1] for w in windows)
+    started_at_iso = datetime.fromtimestamp(min_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ended_at_iso = datetime.fromtimestamp(max_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    # 対象期間のクリップを最大300件（3ページ）まで取得して照合
+    clips: list = []
+    cursor: Optional[str] = None
+    try:
+        for _ in range(3):
+            params = {
+                "broadcaster_id": broadcaster_id,
+                "started_at": started_at_iso,
+                "ended_at": ended_at_iso,
+                "first": 100,
+            }
+            if cursor:
+                params["after"] = cursor
+            body = call("clips", params)
+            items = body.get("data") or []
+            clips.extend(items)
+            cursor = (body.get("pagination") or {}).get("cursor")
+            if not cursor or not items:
+                break
+    except ApiError:
+        return
+
+    if not clips:
+        return
+
+    # クリップ時刻と各アーカイブ時間帯を照合して game_id を収集
+    rec_gids: dict = {}
+    all_gids: set = set()
+    for c in clips:
+        gid = c.get("game_id")
+        c_at = c.get("created_at")
+        if not (isinstance(gid, str) and _GAME_ID.fullmatch(gid) and isinstance(c_at, str)):
+            continue
+        try:
+            c_dt = datetime.fromisoformat(c_at.replace("Z", "+00:00"))
+            if c_dt.tzinfo is None:
+                c_dt = c_dt.replace(tzinfo=timezone.utc)
+            c_ts = c_dt.timestamp()
+        except ValueError:
+            continue
+        for s_ts, e_ts, rec in windows:
+            if s_ts <= c_ts <= e_ts:
+                bucket = rec_gids.setdefault(id(rec), [])
+                if gid not in bucket:
+                    bucket.append(gid)
+                all_gids.add(gid)
+
+    if not all_gids:
+        return
+
+    # game_id -> ゲーム名へ一括変換
+    names: dict = {}
+    gid_list = sorted(all_gids)
+    try:
+        for i in range(0, len(gid_list), 100):
+            body = call("games", {"id": gid_list[i:i + 100]})
+            for g in body.get("data") or []:
+                gid_val = g.get("id")
+                gname_val = g.get("name")
+                if isinstance(gid_val, str) and isinstance(gname_val, str):
+                    names[gid_val] = gname_val
+    except ApiError:
+        return
+
+    for _, _, rec in windows:
+        gids = rec_gids.get(id(rec))
+        if gids:
+            game_names = [names[g] for g in gids if g in names]
+            if game_names:
+                rec["カテゴリ"] = "\n".join(dict.fromkeys(game_names))
 
 
 def _fill_game_names(call: Callable[[str, dict], dict], pairs: list) -> None:
